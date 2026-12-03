@@ -74,16 +74,26 @@ object TorrentBrowser {
         else -> 480
     }
 
+    /** What a release name or an addon's description says about the file. */
+    class Tags(val source: String?, val codec: String?, val hdr: Boolean, val audio: String?)
+
+    fun tagsOf(text: String) = Tags(
+        source = sourceTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
+        codec = codecTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
+        hdr = hdrTag.containsMatchIn(text),
+        audio = audioTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
+    )
+
     fun describe(stream: TorrentStream, addon: String): TorrentOption {
-        val text = stream.release + " " + stream.fileName.orEmpty()
+        val t = tagsOf(stream.release + " " + stream.fileName.orEmpty())
         return TorrentOption(
             stream = stream,
             addon = addon,
             resolution = resolutionBucket(stream.height),
-            source = sourceTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
-            codec = codecTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
-            hdr = hdrTag.containsMatchIn(text),
-            audio = audioTags.firstOrNull { it.second.containsMatchIn(text) }?.first,
+            source = t.source,
+            codec = t.codec,
+            hdr = t.hdr,
+            audio = t.audio,
         )
     }
 

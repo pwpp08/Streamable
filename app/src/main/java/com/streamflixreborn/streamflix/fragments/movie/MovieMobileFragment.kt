@@ -14,6 +14,8 @@ import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.streamflixreborn.streamflix.adapters.AppAdapter
+import com.streamflixreborn.streamflix.torrent.StremioAddons
+import com.streamflixreborn.streamflix.utils.UserPreferences
 import com.streamflixreborn.streamflix.database.AppDatabase
 import com.streamflixreborn.streamflix.databinding.FragmentMovieMobileBinding
 import com.streamflixreborn.streamflix.models.Movie
@@ -118,6 +120,10 @@ class MovieMobileFragment : Fragment() {
 
         appAdapter.submitList(listOfNotNull(
             movie.apply { itemType = AppAdapter.Type.MOVIE_MOBILE },
+
+            movie.takeIf { UserPreferences.torrentEnabled || StremioAddons.configured().isNotEmpty() }
+                ?.copy()
+                ?.apply { itemType = AppAdapter.Type.MOVIE_STREAMS_MOBILE },
 
             movie.takeIf { it.directors.isNotEmpty() }
                 ?.copy()

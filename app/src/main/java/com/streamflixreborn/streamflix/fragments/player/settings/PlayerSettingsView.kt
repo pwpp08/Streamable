@@ -726,12 +726,10 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
                             }
                             .sortedBy { it.name }
 
-                    val visible = filterByLanguage(tracks, { it.language }, { it.isSelected })
+                    // A file's own audio tracks are all offered: there are few of them, and the picture
+                    // may only be available with a dub the viewer has not listed as spoken.
                     list.clear()
-                    list.addAll(visible)
-                    if (visible.size < tracks.size || UserPreferences.showAllTrackLanguages) {
-                        list.add(ShowAllLanguages)
-                    }
+                    list.addAll(tracks)
                 }
             }
 

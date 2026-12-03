@@ -10,6 +10,7 @@ import androidx.viewbinding.ViewBinding
 import com.streamflixreborn.streamflix.adapters.viewholders.CategoryViewHolder
 import com.streamflixreborn.streamflix.adapters.viewholders.EpisodeViewHolder
 import com.streamflixreborn.streamflix.adapters.viewholders.GenreViewHolder
+import com.streamflixreborn.streamflix.adapters.viewholders.StreamsViewHolder
 import com.streamflixreborn.streamflix.adapters.viewholders.MovieViewHolder
 import com.streamflixreborn.streamflix.adapters.viewholders.PeopleViewHolder
 import com.streamflixreborn.streamflix.adapters.viewholders.ProviderViewHolder
@@ -140,6 +141,7 @@ class AppAdapter(
         MOVIE_MOBILE,
         MOVIE_TV,
         MOVIE_DIRECTORS_MOBILE,
+        MOVIE_STREAMS_MOBILE,
         MOVIE_DIRECTORS_TV,
         MOVIE_CAST_MOBILE,
         MOVIE_CAST_TV,
@@ -364,6 +366,7 @@ class AppAdapter(
                     false,
                 )
             )
+            Type.MOVIE_STREAMS_MOBILE -> StreamsViewHolder.create(parent)
             Type.MOVIE_DIRECTORS_MOBILE -> MovieViewHolder(
                 ContentMovieDirectorsMobileBinding.inflate(
                     LayoutInflater.from(parent.context),
@@ -588,6 +591,7 @@ class AppAdapter(
                 items[adjustedPosition] as Genre
             ) // Tu original no pasaba listener, lo respeto
             is HeaderViewHolder -> header?.bind?.invoke(holder.binding)
+            is StreamsViewHolder -> holder.bind(items[adjustedPosition] as Movie)
             is MovieViewHolder -> holder.bind(
                 items[adjustedPosition] as Movie,
                 onMovieClickListener,

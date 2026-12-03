@@ -61,6 +61,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 addProperty("site", t.site)
                 addProperty("languages", t.languages)
                 addProperty("height", t.height)
+                addProperty("info", t.info)
                 add("trackers", JsonArray().also { a -> t.trackers.forEach { a.add(it) } })
             })
         }
@@ -88,6 +89,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 languages = t.get("languages").asString,
                 height = t.get("height").asInt,
                 trackers = t.getAsJsonArray("trackers").map { it.asString },
+                info = t.get("info")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
             )
         }
         val direct = o.getAsJsonObject("direct")?.let { d ->

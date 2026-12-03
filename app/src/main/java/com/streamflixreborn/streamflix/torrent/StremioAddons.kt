@@ -431,6 +431,44 @@ object StremioAddons {
     /** Direct links keep their headers here, so a copied server object still plays. */
     private val videos = ConcurrentHashMap<String, Video>()
 
+    fun register(id: String, video: Video) {
+        videos[id] = video
+    }
+
+    class Offer(val addon: String, val streams: List<AddonStream>)
+
+    /**
+     * Everything each source knows about a title, for the list a viewer picks from by hand. Sources are
+     * asked in parallel and share their answers with the player's own requests, so opening the list also
+     * warms playback. A source that does not answer within [patienceMs] is left out.
+     */
+    suspend fun offers(
+        videoType: Video.Type,
+        includeTorrentio: Boolean,
+        patienceMs: Long = LIST_PATIENCE_MS,
+        onEach: suspend (Offer) -> Unit = {},
+    ): List<Offer> = coroutineScope {
+        val imdb = TorrentImdb.resolve(videoType) ?: return@coroutineScope emptyList()
+        val path = pathFor(videoType, imdb)
+        val client = NetworkClient.default
+        val sources = buildList {
+            configured().forEach { add(it) }
+            if (includeTorrentio) add(TORRENTIO)
+        }.distinct()
+        sources.mapIndexed { index, base ->
+            async(Dispatchers.IO) {
+                val name = if (base == TORRENTIO) "Torrentio" else nameOf(base)
+                val streams = withTimeoutOrNull(patienceMs) {
+                    fetchJson(client, "$base/stream/$path.json", "list ${index + 1}/${sources.size}", false).await()
+                }
+                if (streams.isNullOrEmpty()) null else Offer(name, streams).also { onEach(it) }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private const val TORRENTIO = "https://torrentio.strem.fun/sort=qualitysize"
+    private const val LIST_PATIENCE_MS = 25_000L
+
     fun isAddonServer(server: Video.Server) = server.id.startsWith("addon:")
 
     fun videoFor(server: Video.Server): Video = server.video ?: videos[server.id] ?: Video(source = server.src)
@@ -512,6 +550,7 @@ object AddonStreamParser {
                     languages = "",
                     height = height,
                     trackers = trackers,
+                    info = lines.drop(1).joinToString(" | ").take(400),
                 ),
             )
         }

@@ -31,6 +31,7 @@ class SourcesController(
         host.bindSwitch(KEY_HIDE_OBSCURE, { UserPreferences.hideObscureTitles }) { UserPreferences.hideObscureTitles = it }
         bindDoh()
         bindAddons()
+        bindSubtitleAddons()
         bindTmdb()
         bindStreamingCommunity()
         refresh()
@@ -104,6 +105,35 @@ class SourcesController(
                 }
                 false
             }
+        }
+    }
+
+    private fun bindSubtitleAddons() {
+        host.find<EditTextPreference>(KEY_SUBTITLE_ADDONS)?.apply {
+            setOnBindEditTextListener { field ->
+                field.isSingleLine = false
+                field.minLines = 3
+                field.maxLines = 8
+                field.setHorizontallyScrolling(false)
+            }
+            setOnPreferenceChangeListener { pref, newValue ->
+                val text = (newValue as String).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(NEWLINE)
+                UserPreferences.subtitleAddons = text
+                (pref as EditTextPreference).text = text
+                refreshSubtitleAddons()
+                false
+            }
+        }
+        refreshSubtitleAddons()
+    }
+
+    private fun refreshSubtitleAddons() {
+        host.find<EditTextPreference>(KEY_SUBTITLE_ADDONS)?.apply {
+            text = UserPreferences.subtitleAddons
+            val pasted = com.streamflixreborn.streamflix.torrent.StremioSubtitles.pasted()
+            // Only the host is shown: the rest of a link can carry the viewer's own settings.
+            summary = if (pasted.isEmpty()) host.string(R.string.settings_subtitle_addons_summary)
+            else pasted.joinToString(NEWLINE) { it.substringAfter("://").substringBefore('/') }
         }
     }
 
@@ -192,6 +222,7 @@ class SourcesController(
         const val KEY_TORRENT = "TORRENT_ENABLED"
         const val KEY_HIDE_OBSCURE = "HIDE_OBSCURE_TITLES"
         const val KEY_ADDONS = "STREMIO_ADDONS"
+        const val KEY_SUBTITLE_ADDONS = "SUBTITLE_ADDONS"
         const val NEWLINE = "\n"
         const val KEY_ENABLE_TMDB = "ENABLE_TMDB"
         const val KEY_TMDB_CATEGORIES = "TMDB_CATEGORIES"

@@ -24,6 +24,7 @@ import com.streamflixreborn.streamflix.utils.SubtitleTitleMatch
 import com.streamflixreborn.streamflix.utils.SubDL
 import com.streamflixreborn.streamflix.utils.UserPreferences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -115,6 +116,24 @@ class PlayerViewModel(
         )
         loadSources()
         getSubtitles(videoType)
+    }
+
+    /** Subtitles from Stremio subtitle addons, asked for as soon as the player opens so they are ready at the first frame. */
+    private val addonSubtitles by lazy {
+        viewModelScope.async(Dispatchers.IO) {
+            runCatching { com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetch(videoType) }.getOrDefault(emptyList())
+        }
+    }
+
+    init {
+        addonSubtitles.start()
+    }
+
+    private suspend fun withAddonSubtitles(video: Video): Video {
+        val extra = kotlinx.coroutines.withTimeoutOrNull(3_500L) { addonSubtitles.await() }.orEmpty()
+        if (extra.isEmpty()) return video
+        val known = video.subtitles.map { it.file }.toSet()
+        return video.copy(subtitles = video.subtitles + extra.filter { it.file !in known })
     }
 
     /**
@@ -589,7 +608,7 @@ class PlayerViewModel(
         QualityMemory.currentServer = server.name
         Log.d(TAG, "playing ${server.name} (failover=$failover)")
         StartTimeline.mark("starting on ${server.name}${if (failover) " (failover)" else ""}")
-        _state.emit(State.SuccessLoadingVideo(prepareVideo(video), server, failover))
+        _state.emit(State.SuccessLoadingVideo(prepareVideo(withAddonSubtitles(video)), server, failover))
         startQualityUpgrade(video, server)
     }
 

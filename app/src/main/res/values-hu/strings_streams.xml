@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_title">Streamek</string>
+    <string name="streams_all">Mind</string>
+    <string name="streams_loading">Streamek keresése…</string>
+    <string name="streams_none">Nincs stream ehhez a címhez</string>
+    <string name="streams_none_filtered">Nincs a szűrőkre illeszkedő stream</string>
+    <string name="streams_count">%1$d / %2$d</string>
+    <string name="streams_show_all">Mind a %1$d mutatása</string>
+    <string name="streams_show_less">Kevesebb</string>
+    <string name="streams_filters">Szűrők</string>
+    <string name="streams_filters_active">Szűrők · %1$d</string>
+    <string name="streams_filters_reset">Alaphelyzet</string>
+    <string name="streams_filters_saved">A szűrők minden címnél megmaradnak</string>
+    <string name="streams_kind">Típus</string>
+    <string name="streams_kind_web">Web streamek</string>
+    <string name="streams_kind_torrent">Torrentek</string>
+    <string name="streams_language">Hang nyelve</string>
+    <string name="streams_hdr_only">Csak HDR / Dolby Vision</string>
+    <string name="streams_seeders_any">Bármennyi</string>
+    <string name="settings_subtitle_addons_title">Felirat-addon linkek</string>
+    <string name="settings_subtitle_addons_summary">A Stremio OpenSubtitles be van építve. Illessz be további Stremio felirat-addon linkeket (soronként egyet), hogy a feliratok készen álljanak a lejátszóban.</string>
+    <string name="settings_subtitle_addons_dialog">Soronként egy link, pontosan ahogy az addon beállító oldala adja (stremio:// vagy https://, manifest.json véggel).</string>
+</resources>

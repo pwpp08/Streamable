@@ -363,6 +363,13 @@
                     android:summary="@string/settings_addons_summary"
                     android:dialogMessage="@string/settings_addons_dialog"
                     app:iconSpaceReserved="false" />
+
+                <EditTextPreference
+                    android:key="SUBTITLE_ADDONS"
+                    android:title="@string/settings_subtitle_addons_title"
+                    android:summary="@string/settings_subtitle_addons_summary"
+                    android:dialogMessage="@string/settings_subtitle_addons_dialog"
+                    app:iconSpaceReserved="false" />
             </PreferenceCategory>
 
             <PreferenceCategory
