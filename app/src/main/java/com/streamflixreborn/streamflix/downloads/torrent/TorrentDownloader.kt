@@ -41,6 +41,9 @@ object TorrentDownloader {
     private const val TAG = "TorrentDownloader"
     private const val METADATA_TIMEOUT_S = 45
     private const val RQBIT_METADATA_TIMEOUT_S = 90
+    private const val RACE_MS = 45_000L
+    const val ENGINE_LIBTORRENT = "libtorrent"
+    const val ENGINE_RQBIT = "librqbit"
     private const val POLL_MS = 1_000L
     private const val NO_PROGRESS_LIMIT_MS = 10 * 60_000L
     private const val MAX_CONNECTIONS = 60
@@ -137,109 +140,6 @@ object TorrentDownloader {
     // --- The download itself -----------------------------------------------------------------
 
     private suspend fun run(id: String) {
-        // librqbit (Maglev's engine) when this build has it; libtorrent otherwise.
-        if (RqbitNative.available) {
-            runRqbit(id)
-            return
-        }
-        runLibtorrent(id)
-    }
-
-    private suspend fun runRqbit(id: String) {
-        val record = TorrentDownloadStore.get(id) ?: return
-        val dir = File(workRoot(), safe(id)).apply { mkdirs() }
-        runCatching { legacyRoot()?.let { File(it, safe(id)).deleteRecursively() } }
-        waitForNetwork(id)
-        TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.STARTING, message = null) }
-        withContext(Dispatchers.IO) { RqbitNative.ensureStarted(workRoot()) }
-
-        val trackers = (record.choice.trackers + TorrentEngine.DEFAULT_TRACKERS).distinct()
-        val meta = File(dir, "meta.rqbit.torrent")
-        val list = File(dir, "files.json")
-        val files = withContext(Dispatchers.IO) {
-            if (meta.isFile && list.isFile) runCatching { RqbitNative.parseFiles(list.readText()) }.getOrNull() else null
-        } ?: withContext(Dispatchers.IO) {
-            val magnet = buildString {
-                append("magnet:?xt=urn:btih:").append(record.choice.infoHash)
-                trackers.forEach { append("&tr=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
-            }
-            var found: List<RqbitNative.FileEntry>? = null
-            val began = System.currentTimeMillis()
-            val ticker = scope.launch {
-                while (true) {
-                    val s = (System.currentTimeMillis() - began) / 1000
-                    TorrentDownloadStore.update(id, persist = false) { it.copy(live = DownloadLive.searching(app, s)) }
-                    delay(POLL_MS)
-                }
-            }
-            for (attempt in 0 until 2) {
-                found = runCatching { RqbitNative.listFiles(magnet, meta, RQBIT_METADATA_TIMEOUT_S) }
-                    .onFailure { Log.w(TAG, "metadata attempt ${attempt + 1} failed: ${it.message}") }
-                    .getOrNull()
-                if (found != null) break
-            }
-            ticker.cancel()
-            found?.also { f ->
-                val json = org.json.JSONObject().put("files", org.json.JSONArray(f.map { org.json.JSONObject().put("path", it.path).put("len", it.length) }))
-                runCatching { list.writeText(json.toString()) }
-            } ?: error(app.getString(R.string.download_torrent_no_peers))
-        }
-
-        val requested = record.choice.fileIdx
-        val file = files.firstOrNull { it.index == requested }
-            ?: files.filter { it.path.substringAfterLast('.', "").lowercase() in VIDEO_EXT }.ifEmpty { files }.maxByOrNull { it.length }
-            ?: error(app.getString(R.string.download_torrent_failed))
-        val total = file.length
-        if (dir.usableSpace < total + (300L shl 20)) error(app.getString(R.string.download_torrent_no_space))
-
-        val torrentId = withContext(Dispatchers.IO) { RqbitNative.addFile(meta, dir, file.index, trackers) }
-        var running = true
-        try {
-            TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.DOWNLOADING, totalBytes = total) }
-            var lastDone = -1L
-            var lastProgressAt = System.currentTimeMillis()
-            var paused = false
-            while (true) {
-                delay(POLL_MS)
-                if (!networkAllowed()) {
-                    if (!paused) { withContext(Dispatchers.IO) { RqbitNative.pauseTorrent(torrentId) }; paused = true }
-                    TorrentDownloadStore.update(id, persist = false) { it.copy(state = TorrentDownloadState.WAITING_WIFI) }
-                    lastProgressAt = System.currentTimeMillis()
-                    continue
-                }
-                if (paused) { withContext(Dispatchers.IO) { RqbitNative.unpauseTorrent(torrentId) }; paused = false }
-                val st = withContext(Dispatchers.IO) { RqbitNative.statsOf(torrentId) }
-                if (st.state == "error") error(st.error ?: app.getString(R.string.download_torrent_failed))
-                // The chosen file's own bytes: the torrent's total also counts pieces shared with
-                // neighbouring files, which once ended a download before the episode was complete.
-                val done = (st.fileProgress.getOrNull(file.index) ?: st.doneBytes).coerceAtMost(total)
-                val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
-                val bps = (st.mbps * 1024 * 1024).toLong()
-                val line = DownloadLive.line(app, bps, st.peers, st.peers + st.peersSeen + st.peersConnecting, record.choice.seeders, total - done)
-                TorrentDownloadStore.update(id, persist = false) {
-                    it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null, live = line)
-                }
-                if (done != lastDone) { lastDone = done; lastProgressAt = System.currentTimeMillis() }
-                if (total > 0 && done >= total) break
-                if (st.finished && st.fileProgress.isEmpty()) break
-                if (System.currentTimeMillis() - lastProgressAt > NO_PROGRESS_LIMIT_MS) {
-                    throw IllegalStateException(app.getString(R.string.download_torrent_stalled))
-                }
-            }
-            withContext(Dispatchers.IO) { RqbitNative.removeTorrent(torrentId, deleteFiles = false) }
-            running = false
-            val source = File(dir, file.path).takeIf { it.isFile }
-                ?: dir.walkTopDown().firstOrNull { it.isFile && it.name == file.path.substringAfterLast('/') && it.length() == file.length }
-                ?: error(app.getString(R.string.download_torrent_failed))
-            finish(id, record, dir, source)
-        } finally {
-            if (running) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                RqbitNative.removeTorrent(torrentId, deleteFiles = false)
-            }
-        }
-    }
-
-    private suspend fun runLibtorrent(id: String) {
         val record = TorrentDownloadStore.get(id) ?: return
         val dir = File(workRoot(), safe(id)).apply { mkdirs() }
         // A download started by an earlier version left its partial file on shared storage; it starts again here.
@@ -247,18 +147,36 @@ object TorrentDownloader {
         waitForNetwork(id)
         TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.STARTING, message = null) }
 
-        val sm = acquireSession()
-        var handle: TorrentHandle? = null
+        val rqbit = RqbitNative.available && record.engine != ENGINE_LIBTORRENT &&
+            runCatching { withContext(Dispatchers.IO) { RqbitNative.ensureStarted(workRoot()) } }
+                .onFailure { Log.w(TAG, "librqbit did not start: ${it.message}") }.isSuccess
+        val libtorrent = record.engine != ENGINE_RQBIT || !rqbit
+        val sm = if (libtorrent) acquireSession() else null
+        val jobs = mutableListOf<EngineJob>()
         try {
-            val info = withContext(Dispatchers.IO) { loadInfo(sm, record, dir) }
+            val trackers = (record.choice.trackers + TorrentEngine.DEFAULT_TRACKERS).distinct()
+            val meta = metadata(id, record, dir, trackers, sm, rqbit)
+            val info = TorrentInfo.bdecode(meta.readBytes())
             val fileIdx = chooseFile(info, record.choice.fileIdx)
             val total = info.files().fileSize(fileIdx)
             if (dir.usableSpace < total + (300L shl 20)) error(app.getString(R.string.download_torrent_no_space))
-            val priorities = Array(info.numFiles()) { if (it == fileIdx) Priority.DEFAULT else Priority.IGNORE }
-            withContext(Dispatchers.IO) { sm.download(info, dir, null, priorities, null, torrent_flags_t()) }
-            val h = findHandle(sm, info) ?: error(app.getString(R.string.download_torrent_failed))
-            handle = h
+
+            if (sm != null) runCatching { withContext(Dispatchers.IO) { startLibtorrent(sm, info, fileIdx, total, File(dir, "lt")) } }
+                .onSuccess { jobs += it }.onFailure { Log.w(TAG, "libtorrent did not start", it) }
+            if (rqbit) runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = File(dir, "rq").apply { mkdirs() }
+                    RqJob(RqbitNative.addFile(meta, out, fileIdx, trackers), fileIdx, info.files().filePath(fileIdx), total, out)
+                }
+            }.onSuccess { jobs += it }.onFailure { Log.w(TAG, "librqbit did not start", it) }
+            if (jobs.isEmpty()) error(app.getString(R.string.download_torrent_failed))
             TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.DOWNLOADING, totalBytes = total) }
+
+            var job = if (jobs.size == 1) jobs.single() else race(id, jobs, total, record.choice.seeders)
+            jobs.filter { it !== job }.forEach { it.close(deleteData = true) }
+            jobs.retainAll { it === job }
+            TorrentDownloadStore.update(id) { it.copy(engine = job.name) }
+            Log.i(TAG, "download $id continues on ${job.name}")
 
             var lastDone = -1L
             var lastProgressAt = System.currentTimeMillis()
@@ -266,39 +184,199 @@ object TorrentDownloader {
             while (true) {
                 delay(POLL_MS)
                 if (!networkAllowed()) {
-                    if (!paused) { h.pause(); paused = true }
+                    if (!paused) { withContext(Dispatchers.IO) { job.pause() }; paused = true }
                     TorrentDownloadStore.update(id, persist = false) { it.copy(state = TorrentDownloadState.WAITING_WIFI) }
                     lastProgressAt = System.currentTimeMillis()
                     continue
                 }
-                if (paused) { h.resume(); paused = false }
-                val st = h.status()
-                // The chosen file's own bytes (totalDone also counts pieces of neighbouring files).
-                val done = (runCatching { h.fileProgress()[fileIdx] }.getOrNull() ?: st.totalDone()).coerceAtMost(total)
+                if (paused) { withContext(Dispatchers.IO) { job.resume() }; paused = false }
+                val p = withContext(Dispatchers.IO) { job.poll() }
+                p.error?.let { error(it) }
+                val done = p.done.coerceAtMost(total)
                 val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
-                val line = DownloadLive.line(app, st.downloadPayloadRate().toLong(), st.numPeers(), maxOf(st.listPeers(), st.numPeers()), maxOf(st.listSeeds(), record.choice.seeders), total - done)
+                val line = DownloadLive.line(app, p.bps, p.peers, p.known, maxOf(p.seeds, record.choice.seeders), total - done)
                 TorrentDownloadStore.update(id, persist = false) {
                     it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null, live = line)
                 }
                 if (done != lastDone) { lastDone = done; lastProgressAt = System.currentTimeMillis() }
-                if (finished(st, done, total)) break
+                if (total > 0 && done >= total) break
                 if (System.currentTimeMillis() - lastProgressAt > NO_PROGRESS_LIMIT_MS) {
                     throw IllegalStateException(app.getString(R.string.download_torrent_stalled))
                 }
             }
-            val source = File(dir, info.files().filePath(fileIdx))
-            runCatching { sm.remove(h) }
-            handle = null
+            val source = withContext(Dispatchers.IO) { job.output() } ?: error(app.getString(R.string.download_torrent_failed))
+            withContext(Dispatchers.IO) { job.close(deleteData = false) }
+            jobs.clear()
             finish(id, record, dir, source)
         } finally {
-            handle?.let { h -> runCatching { sm.remove(h) } }
-            releaseSession()
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { jobs.forEach { it.close(deleteData = false) } }
+            if (sm != null) releaseSession()
         }
     }
 
-    private fun finished(st: TorrentStatus, done: Long, total: Long): Boolean =
-        (total > 0 && done >= total) ||
-            ((st.state() == TorrentStatus.State.FINISHED || st.state() == TorrentStatus.State.SEEDING) && done >= total)
+    /**
+     * Both engines download side by side for [RACE_MS]; the one that got more of the file goes on,
+     * the other stops and its data is deleted. Mobile networks treat the two very differently
+     * (libtorrent encrypts and speaks uTP, librqbit does neither), so measuring beats guessing.
+     */
+    private suspend fun race(id: String, jobs: List<EngineJob>, total: Long, seeders: Int): EngineJob {
+        val start = jobs.associateWith { runCatching { withContext(Dispatchers.IO) { it.poll().done } }.getOrDefault(0L) }
+        val until = System.currentTimeMillis() + RACE_MS
+        var last = jobs.associateWith { EngineProgress(0, 0, 0, 0, 0) }
+        while (System.currentTimeMillis() < until) {
+            delay(POLL_MS)
+            if (!networkAllowed()) return jobs.first()
+            last = jobs.associateWith { j -> withContext(Dispatchers.IO) { runCatching { j.poll() }.getOrElse { e -> EngineProgress(0, 0, 0, 0, 0, e.message ?: "error") } } }
+            val alive = jobs.filter { last[it]?.error == null }
+            if (alive.size == 1) return alive.single()
+            if (alive.isEmpty()) error(last.values.firstNotNullOfOrNull { it.error } ?: app.getString(R.string.download_torrent_failed))
+            val best = last.values.maxOf { it.done }.coerceAtMost(total)
+            val percent = if (total > 0) (best * 100 / total).toInt().coerceIn(0, 100) else -1
+            val testing = app.getString(
+                R.string.download_live_testing,
+                jobs.joinToString(" · ") { "${it.name} ${android.text.format.Formatter.formatShortFileSize(app, last[it]?.bps ?: 0)}/s" },
+            )
+            TorrentDownloadStore.update(id, persist = false) {
+                it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = best, percent = percent, live = testing)
+            }
+            if (total > 0 && best >= total) break
+        }
+        val gained = jobs.associateWith { (last[it]?.done ?: 0L) - (start[it] ?: 0L) }
+        Log.i(TAG, "engine race: " + gained.entries.joinToString { "${it.key.name} ${it.value} bytes" })
+        return gained.maxByOrNull { it.value }!!.key
+    }
+
+    /** The torrent file: saved from an earlier run, or asked from both engines at once (first answer wins). */
+    private suspend fun metadata(
+        id: String,
+        record: TorrentDownloadRecord,
+        dir: File,
+        trackers: List<String>,
+        sm: SessionManager?,
+        rqbit: Boolean,
+    ): File {
+        val meta = File(dir, "meta.torrent")
+        if (meta.isFile && runCatching { TorrentInfo(meta) }.isSuccess) return meta
+        val magnet = buildString {
+            append("magnet:?xt=urn:btih:").append(record.choice.infoHash)
+            trackers.forEach { append("&tr=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
+        }
+        val began = System.currentTimeMillis()
+        val answers = kotlinx.coroutines.channels.Channel<ByteArray?>(2)
+        var asked = 0
+        if (sm != null) {
+            asked++
+            scope.launch {
+                var data: ByteArray? = null
+                repeat(2) { if (data == null) data = runCatching { sm.fetchMagnet(magnet, METADATA_TIMEOUT_S, dir) }.getOrNull() }
+                answers.trySend(data)
+            }
+        }
+        if (rqbit) {
+            asked++
+            scope.launch {
+                val out = File(dir, "meta.rqbit.torrent")
+                val data = runCatching { RqbitNative.listFiles(magnet, out, RQBIT_METADATA_TIMEOUT_S); out.readBytes() }
+                    .onFailure { Log.w(TAG, "librqbit metadata: ${it.message}") }.getOrNull()
+                answers.trySend(data)
+            }
+        }
+        val ticker = scope.launch {
+            while (true) {
+                TorrentDownloadStore.update(id, persist = false) {
+                    it.copy(live = DownloadLive.searching(app, (System.currentTimeMillis() - began) / 1000))
+                }
+                delay(POLL_MS)
+            }
+        }
+        try {
+            repeat(asked) {
+                val data = answers.receive()
+                if (data != null && runCatching { TorrentInfo.bdecode(data) }.isSuccess) {
+                    meta.writeBytes(data)
+                    Log.i(TAG, "metadata after ${(System.currentTimeMillis() - began) / 1000} s")
+                    return meta
+                }
+            }
+        } finally {
+            ticker.cancel()
+        }
+        error(app.getString(R.string.download_torrent_no_peers))
+    }
+
+    private suspend fun startLibtorrent(sm: SessionManager, info: TorrentInfo, fileIdx: Int, total: Long, out: File): EngineJob {
+        out.mkdirs()
+        val priorities = Array(info.numFiles()) { if (it == fileIdx) Priority.DEFAULT else Priority.IGNORE }
+        sm.download(info, out, null, priorities, null, torrent_flags_t())
+        val h = findHandle(sm, info) ?: error(app.getString(R.string.download_torrent_failed))
+        return LtJob(sm, h, info, fileIdx, total, out)
+    }
+
+    private data class EngineProgress(val done: Long, val bps: Long, val peers: Int, val known: Int, val seeds: Int, val error: String? = null)
+
+    private interface EngineJob {
+        val name: String
+        fun poll(): EngineProgress
+        fun pause()
+        fun resume()
+        fun close(deleteData: Boolean)
+        fun output(): File?
+    }
+
+    private class LtJob(
+        private val sm: SessionManager,
+        private val h: TorrentHandle,
+        private val info: TorrentInfo,
+        private val fileIdx: Int,
+        private val total: Long,
+        private val out: File,
+    ) : EngineJob {
+        override val name = ENGINE_LIBTORRENT
+        private var closed = false
+        override fun poll(): EngineProgress {
+            val st = h.status()
+            // The chosen file's own bytes (totalDone also counts pieces of neighbouring files).
+            val done = runCatching { h.fileProgress()[fileIdx] }.getOrDefault(0L).coerceAtMost(total)
+            return EngineProgress(done, st.downloadPayloadRate().toLong(), st.numPeers(), maxOf(st.listPeers(), st.numPeers()), st.listSeeds())
+        }
+        override fun pause() = h.pause()
+        override fun resume() = h.resume()
+        override fun close(deleteData: Boolean) {
+            if (!closed) { closed = true; runCatching { sm.remove(h) } }
+            if (deleteData) runCatching { out.deleteRecursively() }
+        }
+        override fun output(): File? = File(out, info.files().filePath(fileIdx)).takeIf { it.isFile }
+    }
+
+    private class RqJob(
+        private val torrentId: Long,
+        private val fileIdx: Int,
+        private val path: String,
+        private val total: Long,
+        private val out: File,
+    ) : EngineJob {
+        override val name = ENGINE_RQBIT
+        private var closed = false
+        override fun poll(): EngineProgress {
+            val st = RqbitNative.statsOf(torrentId)
+            if (st.state == "error") return EngineProgress(0, 0, 0, 0, 0, st.error ?: "librqbit error")
+            val done = (st.fileProgress.getOrNull(fileIdx) ?: st.doneBytes).coerceAtMost(total)
+            return EngineProgress(done, (st.mbps * 1024 * 1024).toLong(), st.peers, st.peers + st.peersSeen + st.peersConnecting, 0)
+        }
+        override fun pause() = RqbitNative.pauseTorrent(torrentId)
+        override fun resume() = RqbitNative.unpauseTorrent(torrentId)
+        override fun close(deleteData: Boolean) {
+            if (!closed) { closed = true; RqbitNative.removeTorrent(torrentId, deleteFiles = false) }
+            if (deleteData) runCatching { out.deleteRecursively() }
+        }
+        override fun output(): File? {
+            val name = path.substringAfterLast('/')
+            // librqbit may or may not put the torrent's own folder name first.
+            return listOf(File(out, path), File(out, path.substringAfter('/')))
+                .firstOrNull { it.isFile && it.length() == total }
+                ?: out.walkTopDown().firstOrNull { it.isFile && it.name == name && it.length() == total }
+        }
+    }
 
     private suspend fun finish(id: String, record: TorrentDownloadRecord, dir: File, source: File) = withContext(Dispatchers.IO) {
         TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.FINISHING, percent = 100) }
@@ -357,25 +435,6 @@ object TorrentDownloader {
                 finalUri = finalUri, finalName = displayName, bundledSubtitle = bundled, message = note, workDir = null,
             )
         }
-    }
-
-    private fun loadInfo(sm: SessionManager, record: TorrentDownloadRecord, dir: File): TorrentInfo {
-        val cached = File(dir, "meta.torrent")
-        if (cached.isFile) runCatching { return TorrentInfo(cached) }
-        val magnet = buildString {
-            append("magnet:?xt=urn:btih:").append(record.choice.infoHash)
-            (record.choice.trackers + TorrentEngine.DEFAULT_TRACKERS).distinct().forEach {
-                append("&tr=").append(java.net.URLEncoder.encode(it, "UTF-8"))
-            }
-        }
-        repeat(2) {
-            val data = runCatching { sm.fetchMagnet(magnet, METADATA_TIMEOUT_S, dir) }.getOrNull()
-            if (data != null) {
-                runCatching { cached.writeBytes(data) }
-                return TorrentInfo.bdecode(data)
-            }
-        }
-        error(app.getString(R.string.download_torrent_no_peers))
     }
 
     private suspend fun findHandle(sm: SessionManager, info: TorrentInfo): TorrentHandle? {

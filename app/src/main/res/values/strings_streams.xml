@@ -36,4 +36,5 @@
     <string name="download_live_eta_h">%1$d h %2$d min left</string>
     <string name="download_live_metadata">Finding the file list… %1$s</string>
     <string name="download_torrent_damaged">The downloaded file is damaged; try another stream</string>
+    <string name="download_live_testing">Testing engines: %1$s</string>
 </resources>

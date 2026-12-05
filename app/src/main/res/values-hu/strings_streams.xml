@@ -37,4 +37,5 @@
     <string name="download_live_eta_h">még %1$d ó %2$d perc</string>
     <string name="download_live_metadata">Fájllista keresése… %1$s</string>
     <string name="download_torrent_damaged">A letöltött fájl sérült; próbálj másik streamet</string>
+    <string name="download_live_testing">Motorok tesztelése: %1$s</string>
 </resources>

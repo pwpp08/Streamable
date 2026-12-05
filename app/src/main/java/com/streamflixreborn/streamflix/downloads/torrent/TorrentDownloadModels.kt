@@ -49,6 +49,8 @@ data class TorrentDownloadRecord(
     val createdAt: Long = System.currentTimeMillis(),
     /** Live line while it runs (speed, peers, time left), like a torrent app shows. */
     val live: String? = null,
+    /** The engine that won the speed test for this download; kept so a resume does not test again. */
+    val engine: String? = null,
 ) {
     val isActive: Boolean
         get() = state == TorrentDownloadState.QUEUED || state == TorrentDownloadState.STARTING ||

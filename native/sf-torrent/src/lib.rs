@@ -21,7 +21,7 @@ static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
 fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(4)
             .thread_name("sf-torrent")
             .enable_all()
             .build()
