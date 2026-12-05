@@ -1,0 +1,28 @@
+[package]
+name = "sf-torrent"
+version = "0.1.0"
+edition = "2021"
+description = "Streamable's download engine: a thin JNI bridge over librqbit"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "sftorrent"
+crate-type = ["cdylib"]
+
+[dependencies]
+# 8.1.1, not 9.x: 9.x moves to reqwest 0.13, whose rustls build needs rustls-platform-verifier's
+# Android JNI setup. 8.1.1's `rust-tls` uses reqwest 0.12 + bundled webpki roots, which just works.
+# Default features off: no OpenSSL (absent on Android), no HTTP API, no web UI.
+librqbit = { version = "=8.1.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+jni = { version = "0.21", default-features = false }
+serde_json = "1"
+anyhow = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"

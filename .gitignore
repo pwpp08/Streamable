@@ -18,3 +18,7 @@ app/src/main/cpp/native-lib.cpp
 __pycache__/
 /nextui/build
 /app/build
+
+# Built by CI from native/sf-torrent (cargo-ndk)
+app/src/main/jniLibs/*/libsftorrent.so
+native/sf-torrent/target/
