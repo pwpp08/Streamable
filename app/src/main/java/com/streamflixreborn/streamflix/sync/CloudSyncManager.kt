@@ -382,6 +382,11 @@ object CloudSyncManager {
         pending: RemoteMediaState,
         remote: RemoteMediaState,
     ): Boolean {
+        // Removed from Continue Watching after the remote copy's last play: the removal wins, even
+        // when an old favourite or watched date would otherwise make the pending copy look older.
+        if (pending.lastEngagementAtMillis == null && remote.lastEngagementAtMillis != null &&
+            pending.clientUpdatedAtMillis > remote.lastEngagementAtMillis!!
+        ) return true
         val pendingStateTime = pending.userStateTimestamp()
         val remoteStateTime = remote.userStateTimestamp()
         return if (pendingStateTime != remoteStateTime) {
@@ -666,7 +671,7 @@ object CloudSyncManager {
                         movie.favoritedAtMillis = state.favoritedAtMillis
                         movie.isWatched = state.isWatched
                         movie.watchedDate = state.watchedAtMillis.toCalendar()
-                        movie.watchHistory = state.toWatchHistory()
+                        movie.watchHistory = state.toWatchHistory().unlessRemoved(context, profileId, state)
                         db.movieDao().insert(movie)
                     }
 
@@ -713,7 +718,7 @@ object CloudSyncManager {
                             )
                         episode.isWatched = state.isWatched
                         episode.watchedDate = state.watchedAtMillis.toCalendar()
-                        episode.watchHistory = state.toWatchHistory()
+                        episode.watchHistory = state.toWatchHistory().unlessRemoved(context, profileId, state)
                         db.episodeDao().insert(episode)
                     }
                 }
@@ -850,6 +855,20 @@ object CloudSyncManager {
         watchedDate?.timeInMillis,
         watchHistory?.lastEngagementTimeUtcMillis,
     ).maxOrNull() ?: System.currentTimeMillis()
+
+    /** Null when the viewer removed this item from Continue Watching after this progress was made. */
+    private fun WatchItem.WatchHistory?.unlessRemoved(
+        context: Context,
+        profileId: String,
+        state: RemoteMediaState,
+    ): WatchItem.WatchHistory? {
+        val history = this ?: return null
+        val removedAt = CloudMutationStore.removedAt(context, profileId, state.queueKey) ?: return history
+        return if (history.lastEngagementTimeUtcMillis > removedAt) history else {
+            Log.i(TAG, "CW keeps removal: ${state.mediaType} ${state.mediaId}")
+            null
+        }
+    }
 
     private fun RemoteMediaState.toWatchHistory(): WatchItem.WatchHistory? =
         lastEngagementAtMillis?.let { engagedAt ->

@@ -137,6 +137,7 @@ object WatchStateActions {
                         Rules.clearProgress(stored)
                         dao.update(stored)
                     }
+                    rememberRemoval(context, provider, "movie", item.id)
                     val synced = stored ?: item.copy().merge(item).also(Rules::clearProgress)
                     UserDataCache.syncMovieToCache(context, provider, synced)
                 }
@@ -149,7 +150,9 @@ object WatchStateActions {
                         (tvShowId?.let { dao.getByTvShowId(it) } ?: emptyList()))
                         .filter { it.watchHistory != null }
                         .distinctBy { it.id }
+                    rememberRemoval(context, provider, "episode", item.id)
                     inProgress.forEach { episode ->
+                        rememberRemoval(context, provider, "episode", episode.id)
                         Rules.clearProgress(episode)
                         dao.update(episode)
                         UserDataCache.syncEpisodeToCache(context, provider, episode)
@@ -162,6 +165,16 @@ object WatchStateActions {
                 }
             }
         }
+    }
+
+    /** So cloud sync never brings back progress older than this removal, even after a restart. */
+    private fun rememberRemoval(context: Context, provider: Provider, mediaType: String, mediaId: String) {
+        val profileId = com.streamflixreborn.streamflix.utils.ProfileManager.activeProfileId ?: return
+        val userId = com.streamflixreborn.streamflix.sync.CloudSyncManager.currentUserId(profileId)
+            ?: com.streamflixreborn.streamflix.sync.CloudAccountStore.activeUserId(context, profileId)
+            ?: return
+        val key = listOf(userId, provider.name, mediaType, mediaId).joinToString("\u001f")
+        com.streamflixreborn.streamflix.sync.CloudMutationStore.recordRemoval(context, profileId, key, System.currentTimeMillis())
     }
 
     /** Mark as watched (clears the progress) or unwatched (keeps it). */

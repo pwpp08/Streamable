@@ -248,7 +248,14 @@ class PlayerViewModel(
             // same order, is what "Try next stream" walks through.
             val picked = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
             val listed = listedJob.await()
-            val chosen = picked ?: listed.firstOrNull()
+            // Resuming: the stream that played this title last time, matched by name (web links change).
+            val last = StickyServers.get(StreamFlixApp.instance, stickyKey)
+            val lastKey = last?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it) }
+            val previous = last?.let { name ->
+                (listed + base).firstOrNull { it.name == name }
+                    ?: (listed + base).firstOrNull { com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it.name) == lastKey }
+            }
+            val chosen = picked ?: previous ?: listed.firstOrNull()
             chosenTorrentId = chosen?.id
             chosenTorrentName = chosen?.name
             val ordered = (listOfNotNull(chosen) + listed).distinctBy { it.id }
