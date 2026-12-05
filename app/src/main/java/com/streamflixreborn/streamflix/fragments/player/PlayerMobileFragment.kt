@@ -328,6 +328,14 @@ class PlayerMobileFragment : Fragment() {
         setupNextUi()
         initializePlayer(false)
         initializeVideo()
+        com.streamflixreborn.streamflix.fragments.player.engine.LoadingStatus.run(
+            owner = viewLifecycleOwner,
+            context = requireContext(),
+            model = { _binding?.nextUi?.model },
+            player = { if (::player.isInitialized) player else null },
+            video = { currentVideo },
+            step = { viewModel.loadingStep },
+        )
         viewLifecycleOwner.lifecycleScope.launch {
             viewModel.lowQuality.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).collect { (wanted, playing) ->
                 showPlayerMessage(getString(R.string.player_no_full_hd, wanted, playing))

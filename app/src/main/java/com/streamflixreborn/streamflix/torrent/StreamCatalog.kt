@@ -23,6 +23,8 @@ data class StreamOption(
     val sizeBytes: Long,
     val seeders: Int?,
     val server: Video.Server,
+    /** Stremio's bingeGroup, so the next episode continues on the same kind of stream. */
+    val group: String = "",
 ) {
     val sizeGb: Double get() = sizeBytes / (1024.0 * 1024.0 * 1024.0)
 }
@@ -186,6 +188,7 @@ object StreamCatalog {
                             sizeBytes = t.sizeBytes,
                             seeders = t.seeders,
                             server = server,
+                            group = t.group,
                         )
                         val known = bestTorrent[candidate.id]
                         if (known == null || (known.seeders ?: 0) < (candidate.seeders ?: 0)) bestTorrent[candidate.id] = candidate
@@ -235,6 +238,7 @@ object StreamCatalog {
             sizeBytes = bytesIn(label),
             seeders = null,
             server = Video.Server(id = id, name = name, src = d.url).apply { this.video = video },
+            group = d.group,
         )
     }
 

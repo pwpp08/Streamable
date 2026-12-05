@@ -62,6 +62,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 addProperty("languages", t.languages)
                 addProperty("height", t.height)
                 addProperty("info", t.info)
+                addProperty("group", t.group)
                 add("trackers", JsonArray().also { a -> t.trackers.forEach { a.add(it) } })
             })
         }
@@ -72,6 +73,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 addProperty("label", d.label)
                 add("headers", JsonObject().also { h -> d.headers.forEach { (k, v) -> h.addProperty(k, v) } })
                 addProperty("measured", d.measured)
+                addProperty("group", d.group)
             })
         }
     }
@@ -90,6 +92,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 height = t.get("height").asInt,
                 trackers = t.getAsJsonArray("trackers").map { it.asString },
                 info = t.get("info")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                group = t.get("group")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
             )
         }
         val direct = o.getAsJsonObject("direct")?.let { d ->
@@ -99,6 +102,7 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
                 label = d.get("label").asString,
                 headers = d.getAsJsonObject("headers").entrySet().associate { it.key to it.value.asString },
                 measured = d.get("measured").asBoolean,
+                group = d.get("group")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
             )
         }
         return AddonStream(torrent, direct)

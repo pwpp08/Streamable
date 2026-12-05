@@ -78,4 +78,16 @@ class StreamCatalogTest {
         assertEquals(listOf("eng" to "https://s/1.srt", "und" to "https://s/3.srt"), StremioSubtitles.parse(json))
         assertTrue(StremioSubtitles.parse("garbage").isEmpty())
     }
+
+    @Test
+    fun readsMagnetLinksAndBingeGroups() {
+        val json = """{"streams":[
+            {"name":"A","title":"Movie.2020.1080p.WEB-DL","url":"magnet:?xt=urn:btih:${"c".repeat(40)}&dn=x","behaviorHints":{"bingeGroup":"a-1080"}},
+            {"name":"B 1080p","url":"https://h/x.mp4","behaviorHints":{"bingeGroup":"b-web"}}
+        ]}"""
+        val parsed = AddonStreamParser.parse(json)
+        assertEquals("c".repeat(40), parsed[0].torrent?.infoHash)
+        assertEquals("a-1080", parsed[0].torrent?.group)
+        assertEquals("b-web", parsed[1].direct?.group)
+    }
 }

@@ -36,8 +36,8 @@ android {
         applicationId "com.streamflixreborn.streamflix"
         minSdk 23
         targetSdk 35
-        versionCode 216
-        versionName "1.0.43"
+        versionCode 217
+        versionName "1.0.44"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // -PonlyAbi=armeabi-v7a builds a slim APK for the 32-bit projector (drops the other libtorrent .so files).
         if (project.hasProperty('onlyAbi')) {
@@ -150,6 +150,8 @@ dependencies {
     implementation 'com.caverock:androidsvg-aar:1.4'
 
     implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    // FFmpeg audio decoders (DTS, TrueHD, E-AC3) for Media3 1.11.1, prebuilt (same as NextPlayer).
+    implementation 'io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.17.0'
     implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
     implementation 'androidx.media3:media3-session:1.11.1'

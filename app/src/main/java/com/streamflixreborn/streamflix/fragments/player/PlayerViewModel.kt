@@ -13,6 +13,7 @@ import com.streamflixreborn.streamflix.fragments.player.engine.QualityMemory
 import com.streamflixreborn.streamflix.fragments.player.engine.AudioGate
 import com.streamflixreborn.streamflix.fragments.player.engine.ServerRanker
 import com.streamflixreborn.streamflix.fragments.player.engine.SourceProbe
+import com.streamflixreborn.streamflix.R
 import com.streamflixreborn.streamflix.torrent.TorrentEngine
 import com.streamflixreborn.streamflix.torrent.TorrentSpec
 import com.streamflixreborn.streamflix.fragments.player.engine.StickyServers
@@ -206,16 +207,29 @@ class PlayerViewModel(
         }
     }
 
+    @Volatile
+    private var listedGroups: Map<String, String> = emptyMap()
+
+    /** What the player is waiting for, shown under its spinner. */
+    @Volatile
+    var loadingStep: String? = null
+        private set
+
     /** The viewer's stream list for this title: every addon's streams, through the saved filters and sort. */
     private suspend fun streamList(type: Video.Type): List<Video.Server> {
         val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
         val torrents = UserPreferences.torrentEnabled
         if (addons.configured().isEmpty() && !torrents) return emptyList()
         StartTimeline.mark("asking the addons for streams")
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
         val offers = runCatching { addons.offers(type, includeTorrentio = torrents, patienceMs = STREAM_LIST_PATIENCE_MS) }.getOrDefault(emptyList())
         val catalog = com.streamflixreborn.streamflix.torrent.StreamCatalog
         val filter = com.streamflixreborn.streamflix.torrent.StreamFilter.fromJson(UserPreferences.streamFilter)
-        val list = catalog.sort(catalog.filter(catalog.build(offers, torrents), filter), filter.sort)
+        val sorted = catalog.sort(catalog.filter(catalog.build(offers, torrents), filter), filter.sort)
+        // The next episode continues on the stream group the previous one played (Stremio's bingeGroup).
+        val group = (type as? Video.Type.Episode)?.let { bingeGroups[it.tvShow.id] }
+        val list = if (group.isNullOrEmpty()) sorted else sorted.sortedBy { if (it.group == group) 0 else 1 }
+        listedGroups = list.associate { it.server.id to it.group }
         StartTimeline.mark("stream list: ${list.size} after filters (${offers.joinToString { "${it.addon} ${it.streams.size}" }})")
         return list.map { it.server }
     }
@@ -343,9 +357,11 @@ class PlayerViewModel(
      */
     private suspend fun playChosen(server: Video.Server) {
         lastChosenId = server.id
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_starting, server.name)
         val cached = cachedVideo(server)
         if (cached == null) _state.emit(State.LoadingVideo(server))
-        val video = cached ?: resolve(server)
+        // Chosen by the viewer: played whatever its audio languages are (no language gate here).
+        val video = cached ?: resolveRaw(server)?.also { resolved[server.id] = Resolved(it) }
         if (video != null) {
             emitSuccess(video, server, failover = false)
             return
@@ -356,6 +372,7 @@ class PlayerViewModel(
             return
         }
         // Nothing else is started on its own: the viewer is told and can try the next stream.
+        StartTimeline.finish("${server.name} could not be opened: ${lastError?.message ?: "no answer"}")
         _state.emit(State.ManualServerFailed(server))
     }
 
@@ -427,6 +444,7 @@ class PlayerViewModel(
             // Picked by hand: stay on it and let the viewer decide what to try next.
             val chosen = server ?: ranked.firstOrNull { it.id == failedId } ?: return
             Log.w(TAG, "${chosen.name} failed, but it was picked by hand; not switching")
+            StartTimeline.finish("${chosen.name} failed in the player")
             viewModelScope.launch { _state.emit(State.ManualServerFailed(chosen)) }
             return
         }
@@ -441,6 +459,9 @@ class PlayerViewModel(
         if (firstPlayAt == 0L) firstPlayAt = SystemClock.elapsedRealtime()
         StartTimeline.finish("first picture on ${server.name}")
         activeServerId = server.id
+        (videoType as? Video.Type.Episode)?.let { ep ->
+            listedGroups[server.id]?.takeIf { it.isNotEmpty() }?.let { bingeGroups[ep.tvShow.id] = it }
+        }
         resolved[server.id]?.video?.let { activeVideo = it }
         if (server.id == offlineServer?.id) return
         // Torrents too: whatever played this title last is what it starts with next time.
@@ -942,6 +963,9 @@ class PlayerViewModel(
     }
 
     companion object {
+        /** Show id to the bingeGroup its last episode played on. */
+        private val bingeGroups = ConcurrentHashMap<String, String>()
+
         private const val TAG = "PlayerViewModel"
         private const val MAX_PARALLEL_RESOLUTIONS = 4
         private const val RESOLVE_TIMEOUT_MS = 12_000L

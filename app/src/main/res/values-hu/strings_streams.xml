@@ -24,4 +24,8 @@
     <string name="player_stream_failed">%1$s nem indult el</string>
     <string name="player_try_next">Következő stream</string>
     <string name="torrents_menu">Stream választása</string>
+    <string name="player_step_asking">Streamek lekérése az addonoktól…</string>
+    <string name="player_step_starting">%1$s indítása…</string>
+    <string name="torrent_status_finding">Peerek keresése… %1$d kapcsolódva · %2$d mp</string>
+    <string name="torrent_status">%1$d peer · %2$s/s · %3$d%% kész</string>
 </resources>

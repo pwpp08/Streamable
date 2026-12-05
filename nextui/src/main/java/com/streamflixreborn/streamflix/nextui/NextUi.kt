@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -259,7 +260,23 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
         }
         // With controls up, the middle row shows the indicator in place of play/pause instead.
         if (isLoading && !controlsShown) {
-            PlayerLoadingIndicator(Modifier.align(Alignment.Center))
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PlayerLoadingIndicator()
+                model.loadingStatus?.let { status ->
+                    androidx.compose.material3.Text(
+                        text = status,
+                        color = Color.White,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            .background(Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
         }
         PlayerGestureIndicators(tapGestureState = tapGestureState)
         DpadSeekIndicator(

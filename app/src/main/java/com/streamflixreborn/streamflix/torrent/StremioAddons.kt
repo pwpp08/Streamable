@@ -50,6 +50,38 @@ object StremioAddons {
 
     private val names = ConcurrentHashMap<String, String>()
 
+    /** Types and id prefixes an addon's manifest lists; empty means "anything". */
+    class Support(val types: Set<String>, val prefixes: List<String>)
+    private val support = ConcurrentHashMap<String, Support>()
+
+    /**
+     * The request path for [base], in the id form its manifest asks for (IMDb "tt…" or "tmdb:…"), or null when the
+     * addon says it does not do this type. An addon whose manifest can't be read is asked with the IMDb id.
+     */
+    private suspend fun pathFor(base: String, videoType: Video.Type, imdb: String?): String? {
+        if (!support.containsKey(base)) withTimeoutOrNull(8_000L) { manifest(base) }
+        val s = support[base]
+        val type = if (videoType is Video.Type.Movie) "movie" else "series"
+        if (s != null && s.types.isNotEmpty() && type !in s.types) return null
+        val wantsImdb = s == null || s.prefixes.isEmpty() || s.prefixes.any { it.startsWith("tt") }
+        val tmdbPrefix = s?.prefixes?.firstOrNull { it.startsWith("tmdb") }
+        val id = when {
+            wantsImdb && imdb != null -> imdb
+            tmdbPrefix != null -> {
+                val tmdbId = when (videoType) {
+                    is Video.Type.Movie -> videoType.id
+                    is Video.Type.Episode -> videoType.tvShow.id
+                }.takeIf { it.all(Char::isDigit) } ?: return null
+                tmdbPrefix.removeSuffix(":") + ":" + tmdbId
+            }
+            else -> return null
+        }
+        return when (videoType) {
+            is Video.Type.Movie -> "movie/$id"
+            is Video.Type.Episode -> "series/$id:${videoType.season.number}:${videoType.number}"
+        }
+    }
+
     /** Reads an addon's manifest; null when it isn't a Stremio addon that offers streams. */
     suspend fun manifest(baseUrl: String, client: OkHttpClient = NetworkClient.default): Addon? = withContext(Dispatchers.IO) {
         runCatching {
@@ -67,6 +99,13 @@ object StremioAddons {
             if ("stream" !in resources) return@runCatching null
             val name = json.get("name")?.asString?.trim().orEmpty().ifBlank { "Addon" }
             names[baseUrl] = name
+            // What the addon says it answers: types and id prefixes, for the stream resource or the whole addon.
+            fun strings(o: JsonObject?, key: String) = o?.getAsJsonArray(key)?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString }
+            val streamResource = json.getAsJsonArray("resources")?.firstOrNull { it.isJsonObject && it.asJsonObject.get("name")?.asString == "stream" }?.asJsonObject
+            support[baseUrl] = Support(
+                types = (strings(streamResource, "types") ?: strings(json, "types")).orEmpty().toSet(),
+                prefixes = (strings(streamResource, "idPrefixes") ?: strings(json, "idPrefixes")).orEmpty(),
+            )
             Addon(baseUrl, name)
         }.getOrNull()
     }
@@ -439,8 +478,7 @@ object StremioAddons {
         patienceMs: Long = LIST_PATIENCE_MS,
         onEach: suspend (Offer) -> Unit = {},
     ): List<Offer> = coroutineScope {
-        val imdb = TorrentImdb.resolve(videoType) ?: return@coroutineScope emptyList()
-        val path = pathFor(videoType, imdb)
+        val imdb = TorrentImdb.resolve(videoType)
         val client = NetworkClient.default
         val sources = buildList {
             configured().forEach { add(it) }
@@ -449,6 +487,8 @@ object StremioAddons {
         sources.mapIndexed { index, base ->
             async(Dispatchers.IO) {
                 val name = if (base == TORRENTIO) "Torrentio" else nameOf(base)
+                val path = (if (base == TORRENTIO) imdb?.let { pathFor(videoType, it) } else pathFor(base, videoType, imdb))
+                    ?: return@async null
                 val streams = withTimeoutOrNull(patienceMs) {
                     fetchJson(client, "$base/stream/$path.json", "list ${index + 1}/${sources.size}", false).await()
                 }
@@ -476,7 +516,15 @@ object StremioAddons {
 
 /** One stream an addon offered: a torrent, a direct web link, or something the app can't play. */
 data class AddonStream(val torrent: TorrentStream? = null, val direct: Direct? = null) {
-    data class Direct(val url: String, val height: Int, val label: String, val headers: Map<String, String>, val measured: Boolean = false)
+    data class Direct(
+        val url: String,
+        val height: Int,
+        val label: String,
+        val headers: Map<String, String>,
+        val measured: Boolean = false,
+        /** Stremio's bingeGroup: streams of the same group continue with each other from episode to episode. */
+        val group: String = "",
+    )
 }
 
 /** Reads Stremio stream answers from any addon (Torrentio's emoji lines, MediaFusion's, plain ones). */
@@ -513,7 +561,10 @@ object AddonStreamParser {
         val height = heightRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()
             ?: if (fourK.containsMatchIn(text)) 2160 else 0
 
-        val hash = str(o, "infoHash")?.lowercase()
+        val group = str(hints, "bingeGroup").orEmpty()
+        val magnetUrl = str(o, "url")?.takeIf { it.startsWith("magnet:", true) }
+        // A torrent can also come as a magnet link in "url".
+        val hash = (str(o, "infoHash") ?: magnetUrl?.let { Regex("btih:([0-9a-fA-F]{40})").find(it)?.groupValues?.get(1) })?.lowercase()
         if (hash != null) {
             if (!hashRegex.matches(hash)) return null
             val lines = (title.ifBlank { description }).lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -542,6 +593,7 @@ object AddonStreamParser {
                     height = height,
                     trackers = trackers,
                     info = lines.drop(1).joinToString(" | ").take(400),
+                    group = group,
                 ),
             )
         }
@@ -552,7 +604,7 @@ object AddonStreamParser {
         val headers = hints?.getAsJsonObject("proxyHeaders")?.getAsJsonObject("request")
             ?.entrySet()?.mapNotNull { (k, v) -> v.takeIf { it.isJsonPrimitive }?.let { k to it.asString } }?.toMap()
             .orEmpty()
-        return AddonStream(direct = AddonStream.Direct(url, height, (text + "\n" + fileName.orEmpty()).replace("\n", " | "), headers))
+        return AddonStream(direct = AddonStream.Direct(url, height, (text + "\n" + fileName.orEmpty()).replace("\n", " | "), headers, group = group))
     }
 }
 

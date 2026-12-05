@@ -316,6 +316,14 @@ class PlayerTvFragment : Fragment() {
         setupNextUi()
         initializePlayer(false)
         initializeVideo()
+        com.streamflixreborn.streamflix.fragments.player.engine.LoadingStatus.run(
+            owner = viewLifecycleOwner,
+            context = requireContext(),
+            model = { _binding?.nextUi?.model },
+            player = { if (::player.isInitialized) player else null },
+            video = { currentVideo },
+            step = { viewModel.loadingStep },
+        )
         collectRemoteControl()
         binding.nextUi.post { if (_binding != null) binding.nextUi.focusCompose() }
 
