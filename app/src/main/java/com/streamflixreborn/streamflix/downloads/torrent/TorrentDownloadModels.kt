@@ -47,6 +47,8 @@ data class TorrentDownloadRecord(
     val finalName: String? = null,
     val bundledSubtitle: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Live line while it runs (speed, peers, time left), like a torrent app shows. */
+    val live: String? = null,
 ) {
     val isActive: Boolean
         get() = state == TorrentDownloadState.QUEUED || state == TorrentDownloadState.STARTING ||
@@ -81,6 +83,7 @@ data class TorrentDownloadRecord(
             startTimeMs = createdAt,
             waitingForWifi = state == TorrentDownloadState.WAITING_WIFI,
             message = message,
+            live = live.takeIf { state == TorrentDownloadState.DOWNLOADING || state == TorrentDownloadState.STARTING },
         )
     }
 }

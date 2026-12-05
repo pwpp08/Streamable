@@ -41,6 +41,8 @@ object DownloadChoiceDialog {
 
     /** [streamFallback] runs when the viewer picks (or is left with) the streaming-server download. */
     fun show(context: Context, target: DownloadStarter.Target, streamFallback: () -> Unit) {
+        // The download engine finds peers faster once its DHT is up: start it while the viewer chooses.
+        TorrentDownloader.warmUp()
         val activity = DownloadActions.activityOf(context)
         if (activity == null || activity.isFinishing) {
             streamFallback()

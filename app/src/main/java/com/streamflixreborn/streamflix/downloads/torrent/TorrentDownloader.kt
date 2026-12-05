@@ -90,6 +90,12 @@ object TorrentDownloader {
 
     fun retry(id: String) = resume(id)
 
+    /** Starts the librqbit engine (and its DHT) ahead of a download, so the file list is found sooner. */
+    fun warmUp() {
+        if (!RqbitNative.available) return
+        scope.launch { runCatching { RqbitNative.ensureStarted(workRoot()) } }
+    }
+
     /** Deletes the download, its partial data and the finished file. */
     fun remove(id: String) {
         val r = TorrentDownloadStore.get(id)
@@ -158,12 +164,21 @@ object TorrentDownloader {
                 trackers.forEach { append("&tr=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
             }
             var found: List<RqbitNative.FileEntry>? = null
+            val began = System.currentTimeMillis()
+            val ticker = scope.launch {
+                while (true) {
+                    val s = (System.currentTimeMillis() - began) / 1000
+                    TorrentDownloadStore.update(id, persist = false) { it.copy(live = DownloadLive.searching(app, s)) }
+                    delay(POLL_MS)
+                }
+            }
             for (attempt in 0 until 2) {
                 found = runCatching { RqbitNative.listFiles(magnet, meta, RQBIT_METADATA_TIMEOUT_S) }
                     .onFailure { Log.w(TAG, "metadata attempt ${attempt + 1} failed: ${it.message}") }
                     .getOrNull()
                 if (found != null) break
             }
+            ticker.cancel()
             found?.also { f ->
                 val json = org.json.JSONObject().put("files", org.json.JSONArray(f.map { org.json.JSONObject().put("path", it.path).put("len", it.length) }))
                 runCatching { list.writeText(json.toString()) }
@@ -195,14 +210,18 @@ object TorrentDownloader {
                 if (paused) { withContext(Dispatchers.IO) { RqbitNative.unpauseTorrent(torrentId) }; paused = false }
                 val st = withContext(Dispatchers.IO) { RqbitNative.statsOf(torrentId) }
                 if (st.state == "error") error(st.error ?: app.getString(R.string.download_torrent_failed))
-                val wanted = if (st.totalBytes > 0) st.totalBytes else total
-                val done = st.doneBytes.coerceAtMost(wanted)
-                val percent = if (wanted > 0) (done * 100 / wanted).toInt().coerceIn(0, 100) else -1
+                // The chosen file's own bytes: the torrent's total also counts pieces shared with
+                // neighbouring files, which once ended a download before the episode was complete.
+                val done = (st.fileProgress.getOrNull(file.index) ?: st.doneBytes).coerceAtMost(total)
+                val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
+                val bps = (st.mbps * 1024 * 1024).toLong()
+                val line = DownloadLive.line(app, bps, st.peers, st.peers + st.peersSeen + st.peersConnecting, record.choice.seeders, total - done)
                 TorrentDownloadStore.update(id, persist = false) {
-                    it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null)
+                    it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null, live = line)
                 }
                 if (done != lastDone) { lastDone = done; lastProgressAt = System.currentTimeMillis() }
-                if (st.finished || (wanted > 0 && done >= wanted)) break
+                if (total > 0 && done >= total) break
+                if (st.finished && st.fileProgress.isEmpty()) break
                 if (System.currentTimeMillis() - lastProgressAt > NO_PROGRESS_LIMIT_MS) {
                     throw IllegalStateException(app.getString(R.string.download_torrent_stalled))
                 }
@@ -254,10 +273,12 @@ object TorrentDownloader {
                 }
                 if (paused) { h.resume(); paused = false }
                 val st = h.status()
-                val done = st.totalDone().coerceAtMost(total)
+                // The chosen file's own bytes (totalDone also counts pieces of neighbouring files).
+                val done = (runCatching { h.fileProgress()[fileIdx] }.getOrNull() ?: st.totalDone()).coerceAtMost(total)
                 val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
+                val line = DownloadLive.line(app, st.downloadPayloadRate().toLong(), st.numPeers(), maxOf(st.listPeers(), st.numPeers()), maxOf(st.listSeeds(), record.choice.seeders), total - done)
                 TorrentDownloadStore.update(id, persist = false) {
-                    it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null)
+                    it.copy(state = TorrentDownloadState.DOWNLOADING, bytesDone = done, percent = percent, message = null, live = line)
                 }
                 if (done != lastDone) { lastDone = done; lastProgressAt = System.currentTimeMillis() }
                 if (finished(st, done, total)) break
@@ -277,11 +298,15 @@ object TorrentDownloader {
 
     private fun finished(st: TorrentStatus, done: Long, total: Long): Boolean =
         (total > 0 && done >= total) ||
-            st.state() == TorrentStatus.State.FINISHED || st.state() == TorrentStatus.State.SEEDING
+            ((st.state() == TorrentStatus.State.FINISHED || st.state() == TorrentStatus.State.SEEDING) && done >= total)
 
     private suspend fun finish(id: String, record: TorrentDownloadRecord, dir: File, source: File) = withContext(Dispatchers.IO) {
         TorrentDownloadStore.update(id) { it.copy(state = TorrentDownloadState.FINISHING, percent = 100) }
         if (!source.isFile) error(app.getString(R.string.download_torrent_failed))
+        if (!DownloadLive.looksPlayable(source)) {
+            Log.w(TAG, "downloaded file ${source.name} (${source.length()} bytes) does not read as a video")
+            error(app.getString(R.string.download_torrent_damaged))
+        }
         val ext = source.extension.lowercase().ifBlank { "mkv" }
         val base = DownloadPublisher.baseName(record)
         var video = source
@@ -301,6 +326,7 @@ object TorrentDownloader {
                     } else {
                         Mp4SubtitleMuxer.mux(source, out, events, language = iso3(wish.iso1), name = wish.label)
                     }
+                    if (!DownloadLive.looksPlayable(out)) throw IllegalStateException("bundled file does not read as a video")
                     video = out
                     bundled = true
                 } catch (e: Exception) {
@@ -327,7 +353,7 @@ object TorrentDownloader {
         runCatching { dir.deleteRecursively() }
         TorrentDownloadStore.update(id) {
             it.copy(
-                state = TorrentDownloadState.COMPLETED, percent = 100, bytesDone = it.totalBytes,
+                state = TorrentDownloadState.COMPLETED, percent = 100, bytesDone = it.totalBytes, live = null,
                 finalUri = finalUri, finalName = displayName, bundledSubtitle = bundled, message = note, workDir = null,
             )
         }

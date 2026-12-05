@@ -30,6 +30,11 @@ object RqbitNative {
         val error: String?,
         val peers: Int,
         val mbps: Double,
+        /** Peers known (trackers/DHT) but not connected yet. */
+        val peersSeen: Int = 0,
+        val peersConnecting: Int = 0,
+        /** Bytes downloaded per file of the torrent, in torrent order. */
+        val fileProgress: List<Long> = emptyList(),
     )
 
     @Synchronized
@@ -64,7 +69,9 @@ object RqbitNative {
 
     internal fun parseStats(s: JSONObject): Stats {
         val live = s.optJSONObject("live")
-        val peers = live?.optJSONObject("snapshot")?.optJSONObject("peer_stats")?.optInt("live", 0) ?: 0
+        val peerStats = live?.optJSONObject("snapshot")?.optJSONObject("peer_stats")
+        val peers = peerStats?.optInt("live", 0) ?: 0
+        val progress = s.optJSONArray("file_progress")
         val mbps = live?.optJSONObject("download_speed")?.optDouble("mbps", 0.0) ?: 0.0
         return Stats(
             state = s.optString("state"),
@@ -74,6 +81,9 @@ object RqbitNative {
             error = s.optString("error").takeIf { it.isNotEmpty() && it != "null" },
             peers = peers,
             mbps = if (mbps.isNaN()) 0.0 else mbps,
+            peersSeen = peerStats?.optInt("seen", 0) ?: 0,
+            peersConnecting = peerStats?.optInt("connecting", 0) ?: 0,
+            fileProgress = progress?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty(),
         )
     }
 

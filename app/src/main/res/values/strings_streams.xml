@@ -27,4 +27,13 @@
     <string name="player_step_starting">Starting %1$s…</string>
     <string name="torrent_status_finding">Finding peers… %1$d connected · %2$d s</string>
     <string name="torrent_status">%1$d peers · %2$s/s · %3$d%% ready</string>
+    <string name="download_live_speed">↓ %1$s/s</string>
+    <string name="download_live_peers">%1$d peers</string>
+    <string name="download_live_peers_of">%1$d of %2$d peers</string>
+    <string name="download_live_seeders">%1$d seeders</string>
+    <string name="download_live_eta_s">%1$d s left</string>
+    <string name="download_live_eta_m">%1$d min left</string>
+    <string name="download_live_eta_h">%1$d h %2$d min left</string>
+    <string name="download_live_metadata">Finding the file list… %1$s</string>
+    <string name="download_torrent_damaged">The downloaded file is damaged; try another stream</string>
 </resources>

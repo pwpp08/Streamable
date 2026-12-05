@@ -28,4 +28,13 @@
     <string name="player_step_starting">%1$s indítása…</string>
     <string name="torrent_status_finding">Peerek keresése… %1$d kapcsolódva · %2$d mp</string>
     <string name="torrent_status">%1$d peer · %2$s/s · %3$d%% kész</string>
+    <string name="download_live_speed">↓ %1$s/s</string>
+    <string name="download_live_peers">%1$d partner</string>
+    <string name="download_live_peers_of">%1$d / %2$d partner</string>
+    <string name="download_live_seeders">%1$d seeder</string>
+    <string name="download_live_eta_s">még %1$d mp</string>
+    <string name="download_live_eta_m">még %1$d perc</string>
+    <string name="download_live_eta_h">még %1$d ó %2$d perc</string>
+    <string name="download_live_metadata">Fájllista keresése… %1$s</string>
+    <string name="download_torrent_damaged">A letöltött fájl sérült; próbálj másik streamet</string>
 </resources>
