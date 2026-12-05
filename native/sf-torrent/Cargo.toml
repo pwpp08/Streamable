@@ -11,14 +11,17 @@ name = "sftorrent"
 crate-type = ["cdylib"]
 
 [dependencies]
-# 8.1.1, not 9.x: 9.x moves to reqwest 0.13, whose rustls build needs rustls-platform-verifier's
-# Android JNI setup. 8.1.1's `rust-tls` uses reqwest 0.12 + bundled webpki roots, which just works.
+# 9.1 (what Maglev uses): uTP, which many peers prefer. Its reqwest 0.13 needs
+# rustls-platform-verifier, replaced below by our own small webpki-roots verifier (vendor/).
 # Default features off: no OpenSSL (absent on Android), no HTTP API, no web UI.
-librqbit = { version = "=8.1.1", default-features = false, features = ["rust-tls"] }
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 jni = { version = "0.21", default-features = false }
 serde_json = "1"
 anyhow = "1"
+
+[patch.crates-io]
+rustls-platform-verifier = { path = "vendor/rustls-platform-verifier" }
 
 [profile.release]
 opt-level = 3

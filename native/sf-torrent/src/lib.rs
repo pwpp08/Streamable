@@ -12,7 +12,10 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use librqbit::api::TorrentIdOrHash;
-use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerMode, ListenerOptions,
+    Session, SessionOptions,
+};
 use serde_json::{json, Value};
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -72,12 +75,18 @@ pub extern "system" fn Java_com_streamflixreborn_streamflix_downloads_torrent_Rq
         if guard.is_none() {
             std::fs::create_dir_all(&dir).ok();
             let opts = SessionOptions {
-                // Persistence is ours (the download store); DHT state would go to a desktop config dir.
-                disable_dht_persistence: true,
+                // DHT on, without its state file (that would go to a desktop config folder).
+                dht: Some(DhtSessionConfig { persistence: None, ..Default::default() }),
+                // TCP and uTP: many peers only answer, or answer faster, over uTP.
+                listen: Some(ListenerOptions {
+                    mode: ListenerMode::TcpAndUtp,
+                    enable_upnp_port_forwarding: false,
+                    ..Default::default()
+                }),
+                // Persistence is ours (the download store).
                 fastresume: false,
                 persistence: None,
-                listen_port_range: Some(42_300..42_400),
-                enable_upnp_port_forwarding: false,
+                peer_limit: Some(200),
                 ..Default::default()
             };
             let s = runtime().block_on(Session::new_with_opts(dir, opts))?;
@@ -114,8 +123,9 @@ pub extern "system" fn Java_com_streamflixreborn_streamflix_downloads_torrent_Rq
         };
         std::fs::write(&meta_path, &list.torrent_bytes).context("saving the torrent file")?;
         let mut files = Vec::new();
-        for f in list.info.iter_file_details()? {
-            files.push(json!({ "path": f.filename.to_string()?, "len": f.len }));
+        for f in list.info.iter_file_details() {
+            let path = f.filename.iter_components().collect::<Vec<_>>().join("/");
+            files.push(json!({ "path": path, "len": f.len }));
         }
         Ok(json!({ "files": files }))
     })

@@ -46,7 +46,7 @@ object TorrentDownloader {
     const val ENGINE_RQBIT = "librqbit"
     private const val POLL_MS = 1_000L
     private const val NO_PROGRESS_LIMIT_MS = 10 * 60_000L
-    private const val MAX_CONNECTIONS = 60
+    private const val MAX_CONNECTIONS = 200
     private val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -161,7 +161,7 @@ object TorrentDownloader {
             val total = info.files().fileSize(fileIdx)
             if (dir.usableSpace < total + (300L shl 20)) error(app.getString(R.string.download_torrent_no_space))
 
-            if (sm != null) runCatching { withContext(Dispatchers.IO) { startLibtorrent(sm, info, fileIdx, total, File(dir, "lt")) } }
+            if (sm != null) runCatching { withContext(Dispatchers.IO) { startLibtorrent(sm, info, fileIdx, total, File(dir, "lt"), trackers) } }
                 .onSuccess { jobs += it }.onFailure { Log.w(TAG, "libtorrent did not start", it) }
             if (rqbit) runCatching {
                 withContext(Dispatchers.IO) {
@@ -304,11 +304,15 @@ object TorrentDownloader {
         error(app.getString(R.string.download_torrent_no_peers))
     }
 
-    private suspend fun startLibtorrent(sm: SessionManager, info: TorrentInfo, fileIdx: Int, total: Long, out: File): EngineJob {
+    private suspend fun startLibtorrent(sm: SessionManager, info: TorrentInfo, fileIdx: Int, total: Long, out: File, trackers: List<String>): EngineJob {
         out.mkdirs()
         val priorities = Array(info.numFiles()) { if (it == fileIdx) Priority.DEFAULT else Priority.IGNORE }
         sm.download(info, out, null, priorities, null, torrent_flags_t())
         val h = findHandle(sm, info) ?: error(app.getString(R.string.download_torrent_failed))
+        // The torrent file from a magnet may carry no trackers: without them peers come from DHT only.
+        trackers.forEach { url -> runCatching { h.addTracker(org.libtorrent4j.AnnounceEntry(url)) } }
+        runCatching { h.forceReannounce() }
+        runCatching { h.forceDHTAnnounce() }
         return LtJob(sm, h, info, fileIdx, total, out)
     }
 
@@ -480,8 +484,15 @@ object TorrentDownloader {
             setEnableLsd(false)
             setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
             setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
-            setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 600)
-            setInteger(settings_pack.int_types.aio_threads.swigValue(), 2)
+            // Desktop-client-like: many peers, deep request queues, fast connecting.
+            setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 3000)
+            setInteger(settings_pack.int_types.aio_threads.swigValue(), 4)
+            setInteger(settings_pack.int_types.connection_speed.swigValue(), 40)
+            setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+            setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 16 shl 20)
+            setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 512 * 1024)
+            setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+            setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
             setEnableDht(true)
             setDhtBootstrapNodes(
                 "router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.libtorrent.org:25401",
