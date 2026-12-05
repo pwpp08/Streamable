@@ -421,7 +421,12 @@ class PlayerMobileFragment : Fragment() {
                     }
 
                     is PlayerViewModel.State.ManualServerFailed -> {
-                        showPlayerMessage(getString(R.string.player_manual_server_failed, state.server.name))
+                        // Stremio-style: nothing else starts on its own; the viewer decides.
+                        val failed = state.server
+                        com.google.android.material.snackbar.Snackbar
+                            .make(binding.root, getString(R.string.player_stream_failed, failed.name), com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE)
+                            .setAction(R.string.player_try_next) { viewModel.tryNext(failed) }
+                            .show()
                     }
 
                     is PlayerViewModel.State.ChoiceUnavailable -> {

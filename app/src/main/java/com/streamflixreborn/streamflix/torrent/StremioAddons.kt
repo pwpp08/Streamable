@@ -202,7 +202,6 @@ object StremioAddons {
                             checked.complete(ask(client, url, tag, key).await())
                         } else {
                             logger("$tag: answered from the saved copy (${age / 60_000} min old), asking again in the background")
-                            warm(client, known.streams, tag)
                             ask(client, url, tag, key)
                             checked.complete(known.streams)
                         }
@@ -273,30 +272,22 @@ object StremioAddons {
             val done = CompletableDeferred<List<AddonStream>?>()
             background.launch {
                 val started = System.currentTimeMillis()
-                val patient = client.newBuilder().callTimeout(75, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS).build()
-                var body: String? = null
-                var attempt = 0
-                while (body == null && attempt < 2) {
-                    attempt++
-                    val outcome = runCatching {
-                        patient.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                            if (r.isSuccessful) r.body?.string() else { logger("$tag attempt $attempt: HTTP ${r.code}"); null }
-                        }
+                // Asked once and waited for, the way Stremio does: PenguPlay prepares its answer on the
+                // server, and repeated or parallel requests only make that slower.
+                val patient = client.newBuilder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
+                val outcome = runCatching {
+                    patient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string() else { logger("$tag: HTTP ${r.code}"); null }
                     }
-                    body = outcome.getOrNull()
-                    outcome.exceptionOrNull()?.let { logger("$tag attempt $attempt: ${it.javaClass.simpleName} after ${System.currentTimeMillis() - started} ms") }
-                    // A refusal that came quickly is worth one more go; after a long wait it is not.
-                    if (body == null && (attempt >= 2 || System.currentTimeMillis() - started > 15_000)) break
-                    if (body == null) delay(500)
                 }
-                // Heights are read here too, so whoever asks next gets the finished list.
-                val streams = body?.let { runCatching { measured(AddonStreamParser.parse(it)) }.getOrNull() }
+                val body = outcome.getOrNull()
+                outcome.exceptionOrNull()?.let { logger("$tag: ${it.javaClass.simpleName} after ${System.currentTimeMillis() - started} ms") }
+                val streams = body?.let { runCatching { AddonStreamParser.parse(it) }.getOrNull() }
                 if (streams != null) {
                     val now = System.currentTimeMillis()
                     answers[key] = Cached(now, streams)
                     runCatching { store?.save(url, now, streams) }
                     logger("$tag: ${streams.size} streams ready in ${System.currentTimeMillis() - started} ms")
-                    warm(patient, streams, tag)
                 }
                 asking.remove(key)
                 done.complete(streams)

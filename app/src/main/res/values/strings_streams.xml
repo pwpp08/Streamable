@@ -21,4 +21,6 @@
     <string name="settings_subtitle_addons_title">Subtitle addon links</string>
     <string name="settings_subtitle_addons_summary">Stremio&#8217;s OpenSubtitles is built in. Paste more Stremio subtitle addon links (one per line) to have their subtitles ready in the player.</string>
     <string name="settings_subtitle_addons_dialog">One link per line, exactly as the setup page of the addon gives it (stremio:// or https:// ending in manifest.json).</string>
+    <string name="player_stream_failed">%1$s did not play</string>
+    <string name="player_try_next">Try next stream</string>
 </resources>

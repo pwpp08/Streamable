@@ -8,6 +8,9 @@ import kotlinx.coroutines.launch
 
 /** Gets the addons' streams for what is waiting in "continue watching", before anyone presses play. */
 object AddonPrefetch {
+    /** Off: asking PenguPlay ahead for many titles at once made the title actually opened wait. */
+    private const val ASK_AHEAD = false
+
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val AGAIN_AFTER_MS = 30 * 60_000L
@@ -19,6 +22,7 @@ object AddonPrefetch {
      * at most every half hour.
      */
     fun rows(lists: List<List<Any>>, rows: Int = 3, perRow: Int = 3) {
+        if (!ASK_AHEAD) return
         val now = System.currentTimeMillis()
         val types = lists.take(rows).flatMap { it.take(perRow) }
             .mapNotNull { typeOf(it) }
@@ -41,6 +45,7 @@ object AddonPrefetch {
     }
 
     fun continueWatching(items: List<Any>) {
+        if (!ASK_AHEAD) return
         items.take(4).forEach { item -> typeOf(item)?.let(StremioAddons::prefetch) }
         // The first item is the one most likely pressed next: get its servers resolved too.
         items.firstOrNull()?.let { typeOf(it) }?.let(com.streamflixreborn.streamflix.fragments.player.engine.PlayWarmup::warm)

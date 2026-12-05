@@ -727,7 +727,7 @@
     <string name="queue_import_choose_title">Which one is \u201c%1$s\u201d?</string>
     <string name="queue_import_skip">Skip</string>
     <string name="queue_import_skipped">Skipped: %s</string>
-    <string name="torrents_menu">Watch with torrents</string>
+    <string name="torrents_menu">Choose a stream</string>
     <string name="torrents_title">Torrents</string>
     <string name="torrents_filters">Filters</string>
     <string name="torrents_loading">Looking for torrents\u2026</string>

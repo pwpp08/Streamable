@@ -22,6 +22,8 @@ import java.util.concurrent.ConcurrentHashMap
  * starts without the list/resolve wait. Called from the film page and the Continue Watching row.
  */
 object PlayWarmup {
+    private const val ENABLED = false
+
     private const val TAG = "PlayWarmup"
     private const val AGAIN_AFTER_MS = 2 * 60_000L
     private const val ADDON_WAIT_MS = 8_000L
@@ -32,6 +34,8 @@ object PlayWarmup {
     private val started = ConcurrentHashMap<String, Long>()
 
     fun warm(type: Video.Type) {
+        // Off: asking addons ahead for titles the viewer may never open slowed down the one they did open.
+        if (!ENABLED) return
         val provider = UserPreferences.currentProvider ?: return
         val id = when (type) {
             is Video.Type.Movie -> type.id

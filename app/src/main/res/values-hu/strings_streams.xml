@@ -21,4 +21,7 @@
     <string name="settings_subtitle_addons_title">Felirat-addon linkek</string>
     <string name="settings_subtitle_addons_summary">A Stremio OpenSubtitles be van építve. Illessz be további Stremio felirat-addon linkeket (soronként egyet), hogy a feliratok készen álljanak a lejátszóban.</string>
     <string name="settings_subtitle_addons_dialog">Soronként egy link, pontosan ahogy az addon beállító oldala adja (stremio:// vagy https://, manifest.json véggel).</string>
+    <string name="player_stream_failed">%1$s nem indult el</string>
+    <string name="player_try_next">Következő stream</string>
+    <string name="torrents_menu">Stream választása</string>
 </resources>

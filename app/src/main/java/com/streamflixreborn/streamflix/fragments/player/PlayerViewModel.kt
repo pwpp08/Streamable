@@ -206,18 +206,39 @@ class PlayerViewModel(
         }
     }
 
+    /** The viewer's stream list for this title: every addon's streams, through the saved filters and sort. */
+    private suspend fun streamList(type: Video.Type): List<Video.Server> {
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        val torrents = UserPreferences.torrentEnabled
+        if (addons.configured().isEmpty() && !torrents) return emptyList()
+        StartTimeline.mark("asking the addons for streams")
+        val offers = runCatching { addons.offers(type, includeTorrentio = torrents, patienceMs = STREAM_LIST_PATIENCE_MS) }.getOrDefault(emptyList())
+        val catalog = com.streamflixreborn.streamflix.torrent.StreamCatalog
+        val filter = com.streamflixreborn.streamflix.torrent.StreamFilter.fromJson(UserPreferences.streamFilter)
+        val list = catalog.sort(catalog.filter(catalog.build(offers, torrents), filter), filter.sort)
+        StartTimeline.mark("stream list: ${list.size} after filters (${offers.joinToString { "${it.addon} ${it.streams.size}" }})")
+        return list.map { it.server }
+    }
+
     private fun getServers(videoType: Video.Type, id: String) = viewModelScope.launch(Dispatchers.IO) {
         Log.d(TAG, "Loading servers for id: $id")
         _state.emit(State.LoadingServers)
         try {
             val provider = UserPreferences.currentProvider!!
+            // The addons are asked at the same time as the provider, not after it.
+            val listedJob = viewModelScope.async(Dispatchers.IO) { streamList(videoType) }
             val prefetched = NextEpisodePrefetch.take(id, provider.name)
             val base = prefetched?.servers ?: runCatching { provider.getServers(id, videoType) }.getOrDefault(emptyList())
-            // A torrent picked on the torrents page plays first, whatever the provider offers.
-            val chosen = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
+            // Stremio-style: a stream picked by hand plays; otherwise the top of the viewer's filtered stream
+            // list does. Nothing is raced or switched behind the viewer's back. The rest of the list, in the
+            // same order, is what "Try next stream" walks through.
+            val picked = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
+            val listed = listedJob.await()
+            val chosen = picked ?: listed.firstOrNull()
             chosenTorrentId = chosen?.id
             chosenTorrentName = chosen?.name
-            val servers = if (chosen != null) listOf(chosen) + base.filterNot { it.id == chosen.id } else base
+            val ordered = (listOfNotNull(chosen) + listed).distinctBy { it.id }
+            val servers = ordered + base.filterNot { b -> ordered.any { it.id == b.id } }
             if (servers.isEmpty()) throw Exception("No servers found")
             prefetched?.resolved?.forEach { (serverId, video) -> resolved[serverId] = Resolved(video, prefetched.createdAt) }
 
@@ -251,6 +272,12 @@ class PlayerViewModel(
         chosenTorrentName = null
         Log.d(TAG, "ranked servers (preferred=$preferredServerName, sticky=$sticky): ${ranked.joinToString { it.name }}")
         rankPreference = rankedFor
+        val pinned = manualServerId?.let { pin -> servers.firstOrNull { it.id == pin } }
+        if (pinned != null) {
+            // Exactly the chosen stream, nothing raced next to it.
+            launchPlayback { playChosen(pinned) }
+            return
+        }
         watchForLateAddons()
 
         val results = Channel<Pair<Int, Video?>>(Channel.UNLIMITED)
@@ -315,6 +342,7 @@ class PlayerViewModel(
      * playing and the user is told; moving on to another server they didn't pick would be confusing.
      */
     private suspend fun playChosen(server: Video.Server) {
+        lastChosenId = server.id
         val cached = cachedVideo(server)
         if (cached == null) _state.emit(State.LoadingVideo(server))
         val video = cached ?: resolve(server)
@@ -327,8 +355,23 @@ class PlayerViewModel(
             _state.emit(State.ChoiceUnavailable(server))
             return
         }
-        playWithFailover(null, failover = true)
+        // Nothing else is started on its own: the viewer is told and can try the next stream.
+        _state.emit(State.ManualServerFailed(server))
     }
+
+    /** The next stream of the list after [after] (or the current one) that has not failed yet. */
+    fun tryNext(after: Video.Server?) {
+        val fromId = after?.id ?: lastChosenId ?: currentServerId
+        val start = servers.indexOfFirst { it.id == fromId }
+        val next = servers.drop(start + 1).firstOrNull { it.id !in failedIds } ?: run {
+            viewModelScope.launch { _state.emit(State.FailedLoadingVideo(Exception("No more streams"), after ?: servers.last())) }
+            return
+        }
+        getVideo(next)
+    }
+
+    @Volatile
+    private var lastChosenId: String? = null
 
     /** Whether [server] was picked by hand and so must not be switched away from automatically. */
     fun isPinned(server: Video.Server): Boolean = server.id == manualServerId
@@ -903,6 +946,8 @@ class PlayerViewModel(
         private const val MAX_PARALLEL_RESOLUTIONS = 4
         private const val RESOLVE_TIMEOUT_MS = 12_000L
         /** After the first server resolves, wait this long for better-ranked ones. */
+        /** How long the player waits for the addons before choosing from the streams that did answer. */
+        private const val STREAM_LIST_PATIENCE_MS = 45_000L
         private const val PICK_GRACE_MS = 700L
         private const val LATE_SWITCH_WINDOW_MS = 75_000L
         private const val MIN_TO_COMPARE = 3

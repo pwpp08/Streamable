@@ -412,7 +412,9 @@ class PlayerTvFragment : Fragment() {
                         }
 
                         is PlayerViewModel.State.ManualServerFailed -> {
-                        showPlayerMessage(getString(R.string.player_manual_server_failed, state.server.name))
+                        showPlayerMessage(getString(R.string.player_stream_failed, state.server.name))
+                        // With a remote there is no button to press: if nothing is playing, go on to the next stream.
+                        if (!mainIsHealthy()) viewModel.tryNext(state.server)
                     }
 
                     is PlayerViewModel.State.ChoiceUnavailable -> {
