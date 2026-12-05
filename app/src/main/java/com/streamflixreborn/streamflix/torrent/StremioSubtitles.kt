@@ -81,9 +81,14 @@ object StremioSubtitles {
         }
     }
 
+    /** Labels given to addon subtitles, so the player can tell them from the stream's own. */
+    private val labels: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun isAddonLabel(label: String?): Boolean = label != null && label in labels
+
     private fun labelFor(lang: String, addon: String, number: Int): String {
         val iso1 = LanguageMatcher.normalize(lang)
         val language = iso1?.let { Locale(it).getDisplayLanguage(Locale.ENGLISH) }?.takeIf { it.isNotBlank() } ?: lang
-        return "$language ($addon)" + if (number > 1) " #$number" else ""
+        return ("$language ($addon)" + if (number > 1) " #$number" else "").also { labels += it }
     }
 }

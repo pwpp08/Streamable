@@ -32,6 +32,12 @@ class NextUiBinder(
     private val context: Context get() = ui.context
     private val model get() = ui.model
 
+    /** The name of the subtitle file drawn over the video (OpenSubtitles / SubDL / automatic), or null. */
+    var sideloadedLabel: () -> String? = { null }
+
+    /** The viewer chose "Off": the file drawn over the video goes too, and nothing is loaded automatically. */
+    var onSubtitlesOff: () -> Unit = {}
+
     /** Set while a skip pill is only the fixed "+85 s" fallback (no segment data for this title). */
     var skipIsFallback: Boolean = false
 
@@ -201,13 +207,19 @@ class NextUiBinder(
         val list = Settings.Subtitle.list
         val tracks = list.filterIsInstance<Settings.Subtitle.TextTrackInformation>()
         val none = Settings.Subtitle.None
+        val fileLabel = sideloadedLabel()
         val items = buildList {
             add(
                 PickerItem(
                     label = context.getString(R.string.player_settings_subtitles_off),
-                    selected = none.isSelected,
-                ) { settings.selectSubtitle(none) },
+                    selected = none.isSelected && fileLabel == null,
+                ) {
+                    onSubtitlesOff()
+                    settings.selectSubtitle(none)
+                },
             )
+            // The subtitle on screen, when it is a loaded file rather than one of the stream's tracks.
+            if (fileLabel != null) add(PickerItem(label = fileLabel, selected = true) {})
             tracks.forEach { track ->
                 add(
                     PickerItem(

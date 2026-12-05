@@ -641,7 +641,15 @@ class PlayerMobileFragment : Fragment() {
 
     /** The NextPlayer controls, wired to this fragment. */
     private fun setupNextUi() {
-        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = false)
+        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = false).also { ui ->
+            ui.sideloadedLabel = {
+                if (sideloadedSubtitles.isActive) sideloadedSubtitles.label ?: getString(R.string.player_subtitle_loaded) else null
+            }
+            ui.onSubtitlesOff = {
+                sideloadedSubtitles.clear()
+                autoSubtitleFetch.stop()
+            }
+        }
         binding.nextUi.callbacks = object : NextUiCallbacks() {
             override fun onBack() {
                 findNavController().navigateUp()
@@ -1148,7 +1156,11 @@ class PlayerMobileFragment : Fragment() {
             reportSilentAudio(tracks)
             autoSubtitles?.onTracksChanged(tracks)
             if (::player.isInitialized) subtitleRecall.onTracksChanged(player, tracks)
-            autoSubtitleFetch.onTracks(tracks)
+            autoSubtitleFetch.onTracks(
+                tracks,
+                textOff = ::player.isInitialized && !sideloadedSubtitles.isActive &&
+                    C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes,
+            )
             maybeFetchAutoSubtitle()
         }
 
