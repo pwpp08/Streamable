@@ -17,6 +17,7 @@ import com.streamflixreborn.streamflix.R
 import com.streamflixreborn.streamflix.torrent.TorrentEngine
 import com.streamflixreborn.streamflix.torrent.TorrentSpec
 import com.streamflixreborn.streamflix.fragments.player.engine.StickyServers
+import com.streamflixreborn.streamflix.fragments.player.engine.LastStreams
 import com.streamflixreborn.streamflix.models.Video
 import com.streamflixreborn.streamflix.utils.EpisodeManager
 import com.streamflixreborn.streamflix.utils.LanguageMatcher
@@ -103,6 +104,41 @@ class PlayerViewModel(
 
     private val stickyKey: String?
         get() = StickyServers.key(UserPreferences.currentProvider, videoType)
+
+    private val lastStreamKey: String?
+        get() = LastStreams.key(UserPreferences.currentProvider, videoType)
+
+    /** The saved stream a resume started on, and the addons' answer to fall back on if it fails. */
+    @Volatile private var resumedId: String? = null
+    @Volatile private var resumeFallback: kotlinx.coroutines.Deferred<List<Video.Server>>? = null
+    @Volatile private var lateListed: List<Video.Server> = emptyList()
+
+    /**
+     * The saved stream did not work: wait for the addons and play the same stream by name (a fresh
+     * link), else the top of the list. False when [failed] was not a resumed saved stream.
+     */
+    private suspend fun fallBackFromSaved(failed: Video.Server): Boolean {
+        if (failed.id != resumedId) return false
+        val job = resumeFallback ?: return false
+        resumedId = null
+        resumeFallback = null
+        LastStreams.forget(StreamFlixApp.instance, lastStreamKey)
+        failedIds += failed.id
+        resolved.remove(failed.id)
+        StartTimeline.mark("saved stream ${failed.name} failed; asking the addons")
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
+        _state.emit(State.LoadingVideo(failed))
+        val listed = runCatching { job.await() }.getOrDefault(emptyList())
+        servers = (servers + listed).distinctBy { it.id }
+        val key = com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(failed.name)
+        val next = listed.firstOrNull { it.id != failed.id && com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it.name) == key }
+            ?: listed.firstOrNull { it.id != failed.id }
+            ?: return false
+        ranked = (ranked + next).distinctBy { it.id }
+        manualServerId = next.id
+        playChosen(next)
+        return true
+    }
 
     /** Set while a completed download is playing (see [loadSources]). */
     @Volatile
@@ -247,6 +283,22 @@ class PlayerViewModel(
             // list does. Nothing is raced or switched behind the viewer's back. The rest of the list, in the
             // same order, is what "Try next stream" walks through.
             val picked = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
+            // Resuming: the exact stream that played last time starts at once; the addons are only
+            // waited for if it no longer works.
+            val saved = if (picked == null) LastStreams.get(StreamFlixApp.instance, lastStreamKey) else null
+            if (saved != null) {
+                StartTimeline.mark("resuming on the saved stream ${saved.name}")
+                chosenTorrentId = saved.id
+                chosenTorrentName = saved.name
+                resumedId = saved.id
+                resumeFallback = listedJob
+                viewModelScope.launch(Dispatchers.IO) {
+                    lateListed = runCatching { listedJob.await() }.getOrDefault(emptyList())
+                }
+                val servers = listOf(saved) + base.filterNot { it.id == saved.id }
+                _state.emit(State.SuccessLoadingServers(servers))
+                return@launch
+            }
             val listed = listedJob.await()
             // Resuming: the stream that played this title last time, matched by name (web links change).
             val last = StickyServers.get(StreamFlixApp.instance, stickyKey)
@@ -373,6 +425,7 @@ class PlayerViewModel(
             emitSuccess(video, server, failover = false)
             return
         }
+        if (activeServerId == null && fallBackFromSaved(server)) return
         failedIds += server.id
         if (activeServerId != null) {
             _state.emit(State.ChoiceUnavailable(server))
@@ -385,6 +438,7 @@ class PlayerViewModel(
 
     /** The next stream of the list after [after] (or the current one) that has not failed yet. */
     fun tryNext(after: Video.Server?) {
+        servers = (servers + lateListed).distinctBy { it.id }
         val fromId = after?.id ?: lastChosenId ?: currentServerId
         val start = servers.indexOfFirst { it.id == fromId }
         val next = servers.drop(start + 1).firstOrNull { it.id !in failedIds } ?: run {
@@ -450,6 +504,10 @@ class PlayerViewModel(
         if (failedId == manualServerId) {
             // Picked by hand: stay on it and let the viewer decide what to try next.
             val chosen = server ?: ranked.firstOrNull { it.id == failedId } ?: return
+            if (chosen.id == resumedId) {
+                launchPlayback { if (!fallBackFromSaved(chosen)) _state.emit(State.ManualServerFailed(chosen)) }
+                return
+            }
             Log.w(TAG, "${chosen.name} failed, but it was picked by hand; not switching")
             StartTimeline.finish("${chosen.name} failed in the player")
             viewModelScope.launch { _state.emit(State.ManualServerFailed(chosen)) }
@@ -473,6 +531,9 @@ class PlayerViewModel(
         if (server.id == offlineServer?.id) return
         // Torrents too: whatever played this title last is what it starts with next time.
         StickyServers.put(StreamFlixApp.instance, stickyKey, server.name)
+        // And the exact stream, so resuming does not have to ask the addons again.
+        val playing = resolved[server.id]?.video ?: server.video
+        LastStreams.put(StreamFlixApp.instance, lastStreamKey, server, playing)
     }
 
     /**
