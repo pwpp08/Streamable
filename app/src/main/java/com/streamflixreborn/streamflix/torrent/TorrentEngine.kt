@@ -38,6 +38,7 @@ object TorrentEngine {
     // Like Stremio's server: a torrent gets time to find its peers instead of being dropped after a few
     // seconds. The viewer sees the progress (peers, speed, buffered) and can try another stream.
     private const val METADATA_TIMEOUT_MS = 120_000L
+    private const val CACHE_TIMEOUT_MS = 4_000L
     private const val STALL_TIMEOUT_MS = 180_000L
     private const val IDLE_STOP_MS = 30_000L
     private const val TAIL_BYTES = 3L shl 20
@@ -204,8 +205,23 @@ object TorrentEngine {
         // send the film too, instead of being dropped and found again.
         val hash = Sha1Hash.parseHex(spec.infoHash)
         sm.find(hash)?.takeIf { it.isValid }?.let { old -> runCatching { sm.remove(old, SessionHandle.DELETE_FILES) } }
-        sm.download(magnet, dir, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        // The file list from a public cache when it has it (a second, instead of waiting for peers to send it).
+        val cached = TorrentCache.fetch(spec.infoHash, CACHE_TIMEOUT_MS)?.let { runCatching { TorrentInfo.bdecode(it) }.getOrNull() }
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("torrent open interrupted")
+        if (cached != null) {
+            val idx = chooseFile(cached, spec.fileIdx)
+            val priorities = Array(cached.numFiles()) { if (it == idx) Priority.DEFAULT else Priority.IGNORE }
+            sm.download(cached, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            Log.i(TAG, "file list from the cache in ${System.currentTimeMillis() - started} ms")
+        } else {
+            sm.download(magnet, dir, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        }
         val handle = waitForHandle(sm, hash) ?: throw TorrentUnavailableException("Torrent could not be added")
+        if (cached != null) {
+            (spec.trackers + DEFAULT_TRACKERS).distinct().forEach { url -> runCatching { handle.addTracker(org.libtorrent4j.AnnounceEntry(url)) } }
+            runCatching { handle.forceReannounce() }
+            runCatching { handle.forceDHTAnnounce() }
+        }
         opening = handle to started
         try {
             while (!handle.status().hasMetadata()) {

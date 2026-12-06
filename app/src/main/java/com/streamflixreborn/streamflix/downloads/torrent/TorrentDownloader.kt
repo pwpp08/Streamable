@@ -45,10 +45,6 @@ object TorrentDownloader {
     const val ENGINE_LIBTORRENT = "libtorrent"
     const val ENGINE_RQBIT = "librqbit"
     private const val POLL_MS = 1_000L
-    private val TORRENT_CACHES = listOf(
-        "https://itorrents.net/torrent/{hash}.torrent",
-        "https://itorrents.org/torrent/{hash}.torrent",
-    )
     private const val NO_PROGRESS_LIMIT_MS = 10 * 60_000L
     private const val MAX_CONNECTIONS = 200
     private val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts")
@@ -287,7 +283,7 @@ object TorrentDownloader {
         }
         // Public torrent caches often have the file already: one HTTPS request instead of waiting for peers.
         asked++
-        scope.launch { answers.trySend(fromCache(record.choice.infoHash)) }
+        scope.launch { answers.trySend(com.streamflixreborn.streamflix.torrent.TorrentCache.fetch(record.choice.infoHash, 20_000L)) }
         val ticker = scope.launch {
             while (true) {
                 TorrentDownloadStore.update(id, persist = false) {
@@ -312,23 +308,6 @@ object TorrentDownloader {
             ticker.cancel()
         }
         error(app.getString(R.string.download_torrent_no_peers))
-    }
-
-    /** The .torrent file from a public cache, or null. Checked against the info hash by the caller. */
-    private fun fromCache(infoHash: String): ByteArray? {
-        val hash = infoHash.uppercase()
-        if (!Regex("[0-9A-F]{40}").matches(hash)) return null
-        val client = com.streamflixreborn.streamflix.utils.NetworkClient.default.newBuilder()
-            .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
-        for (url in TORRENT_CACHES) {
-            val bytes = runCatching {
-                client.newCall(okhttp3.Request.Builder().url(url.replace("{hash}", hash)).build()).execute().use { r ->
-                    if (r.isSuccessful) r.body?.bytes() else null
-                }
-            }.onFailure { Log.w(TAG, "torrent cache: ${it.message}") }.getOrNull()
-            if (bytes != null && bytes.size > 64 && bytes[0] == 'd'.code.toByte()) return bytes
-        }
-        return null
     }
 
     private suspend fun startLibtorrent(sm: SessionManager, info: TorrentInfo, fileIdx: Int, total: Long, out: File, trackers: List<String>): EngineJob {
