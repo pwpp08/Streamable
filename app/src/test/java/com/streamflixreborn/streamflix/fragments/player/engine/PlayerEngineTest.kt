@@ -39,6 +39,17 @@ class PlayerEngineTest {
     }
 
     @Test
+    fun `streams are picked at the set quality, or the screen's with auto`() {
+        assertEquals(1080, TrackPreferences.streamTarget(0, 1080))
+        assertEquals(1080, TrackPreferences.streamTarget(0, 1272))
+        assertEquals(1080, TrackPreferences.streamTarget(0, 1440))
+        assertEquals(2160, TrackPreferences.streamTarget(0, 2160))
+        assertEquals(720, TrackPreferences.streamTarget(0, 720))
+        assertEquals(2160, TrackPreferences.streamTarget(2160, 1080))
+        assertEquals(720, TrackPreferences.streamTarget(720, 2160))
+    }
+
+    @Test
     fun `video size cap follows display, max resolution and data saver`() {
         assertEquals(3305 to 1102, TrackPreferences.videoSizeCap(1920, 1080, 0, false))
         assertEquals(2203 to 734, TrackPreferences.videoSizeCap(1920, 1080, 720, false))

@@ -23,18 +23,24 @@ object LastStreams {
         }
     }
 
-    fun get(context: Context, key: String?): Video.Server? {
+    fun get(context: Context, key: String?): Video.Server? = saved(context, key)?.server
+
+    /** A saved stream and whether the viewer picked it by hand (rather than the app falling back to it). */
+    class Saved(val server: Video.Server, val byHand: Boolean)
+
+    fun saved(context: Context, key: String?): Saved? {
         key ?: return null
         val entry = read(context).optJSONObject(key) ?: return null
-        return fromJson(entry)
+        val server = fromJson(entry) ?: return null
+        return Saved(server, entry.optBoolean("hand", false))
     }
 
     @Synchronized
-    fun put(context: Context, key: String?, server: Video.Server, video: Video?) {
+    fun put(context: Context, key: String?, server: Video.Server, video: Video?, byHand: Boolean = false) {
         key ?: return
         val map = read(context)
         map.remove(key)
-        map.put(key, toJson(server, video).put("at", System.currentTimeMillis()))
+        map.put(key, toJson(server, video).put("at", System.currentTimeMillis()).put("hand", byHand))
         if (map.length() > MAX_ENTRIES) {
             val oldest = map.keys().asSequence().toList()
                 .sortedBy { map.optJSONObject(it)?.optLong("at") ?: 0L }

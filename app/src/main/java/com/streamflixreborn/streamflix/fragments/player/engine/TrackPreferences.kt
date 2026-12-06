@@ -94,6 +94,23 @@ object TrackPreferences {
         return tolerant(width) to tolerant(height)
     }
 
+    /**
+     * The quality streams are picked at: the Max resolution setting, or with "Auto" the screen's class
+     * (1080p on phones and 1080p projectors, 4K on 4K screens); 720p with the data saver on mobile data.
+     */
+    fun streamTarget(context: Context): Int {
+        val display = Util.getCurrentDisplayModeSize(context)
+        val target = streamTarget(UserPreferences.maxResolution, min(display.x, display.y))
+        return if (UserPreferences.dataSaverOnMobile && isMetered(context)) min(target, DATA_SAVER_HEIGHT) else target
+    }
+
+    fun streamTarget(maxResolution: Int, displayShort: Int): Int = when {
+        maxResolution > 0 -> maxResolution
+        displayShort >= 2000 -> 2160
+        displayShort >= 1000 || displayShort <= 0 -> 1080
+        else -> 720
+    }
+
     fun isMetered(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm.isActiveNetworkMetered
