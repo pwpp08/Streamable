@@ -15,6 +15,9 @@ fun main(args: Array<String>): Unit = runBlocking {
     val movie = provider.getMovie(movieId)
     println("movie: ${movie.title} imdb=${movie.imdbId}")
     val type = Video.Type.Movie(movie.id, movie.title, movie.released?.let { "${it.get(java.util.Calendar.YEAR)}" } ?: "", movie.poster ?: "", movie.imdbId)
+    val began = System.currentTimeMillis()
+    val listed = com.streamflixreborn.streamflix.desktop.player.Sources.servers(type)
+    println("player list in ${System.currentTimeMillis() - began} ms: " + listed.take(12).joinToString { it.name })
     val servers = provider.getServers(movie.id, type)
     println("servers: " + servers.joinToString { it.name })
     for (server in servers.take(6)) {

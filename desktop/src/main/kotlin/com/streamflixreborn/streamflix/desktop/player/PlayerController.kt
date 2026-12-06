@@ -237,7 +237,7 @@ class PlayerController(val request: PlayRequest) {
         proxyUrl?.let(StreamProxy::release)
         val url = StreamProxy.register(video)
         proxyUrl = url
-        // Playback starts at 1080p; only a server picked by hand may go straight to 4K.
+        // Playback starts at the start quality; a server picked by hand may go straight to 4K.
         val cap = if (manual) 2160 else UserPreferences.START_RESOLUTION
         val options = mutableListOf(
             ":adaptive-logic=highest",

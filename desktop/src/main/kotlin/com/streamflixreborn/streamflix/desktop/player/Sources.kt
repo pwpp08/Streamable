@@ -73,8 +73,57 @@ object Sources {
             is Video.Type.Episode -> type.id
         }
         val torrents = UserPreferences.torrentEnabled && TorrentSupport.available
-        Repo.provider.getServers(id, type).filter { it.name !in BROWSER_ONLY && (torrents || !TorrentSpec.isTorrentUri(it.src)) }
+        // The addons are asked next to the provider: their web streams (PlavioHD, HdHub, PenguPlay) go first.
+        val addons = async { runCatching { addonServers(type, torrents) }.getOrDefault(emptyList()) }
+        val base = runCatching { Repo.provider.getServers(id, type) }.getOrDefault(emptyList())
+        (addons.await() + base).distinctBy { it.id }
+            .filter { it.name !in BROWSER_ONLY && (torrents || !TorrentSpec.isTorrentUri(it.src)) }
     }
+
+    /**
+     * The addons' streams, without waiting for the slowest addon: once one has a web stream at the start
+     * quality or more, the others get up to [GRACE_MS] (less once a second addon has one); an addon that
+     * answers later is saved for next time.
+     */
+    private suspend fun addonServers(type: Video.Type, torrents: Boolean): List<Video.Server> {
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        if (addons.configured().isEmpty()) return emptyList()
+        val wanted = UserPreferences.MIN_RESOLUTION
+        val collected = java.util.concurrent.CopyOnWriteArrayList<com.streamflixreborn.streamflix.torrent.StremioAddons.Offer>()
+        val good = CompletableDeferred<Unit>()
+        // Two addons with a good stream: if the first one's links are dead, the other is there to fall back on.
+        val twoGood = CompletableDeferred<Unit>()
+        val goodAddons = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val everyone = background.async {
+            addons.offers(type, includeTorrentio = false, patienceMs = ADDON_PATIENCE_MS) { offer ->
+                collected += offer
+                if (offer.streams.any { (it.direct?.height ?: 0) >= wanted }) {
+                    goodAddons += offer.addon
+                    good.complete(Unit)
+                    if (goodAddons.size >= 2) twoGood.complete(Unit)
+                }
+            }
+        }
+        withTimeoutOrNull(ADDON_PATIENCE_MS) {
+            kotlinx.coroutines.selects.select<Unit> {
+                everyone.onAwait { }
+                good.onAwait { }
+            }
+        }
+        if (!everyone.isCompleted) withTimeoutOrNull(GRACE_MS) {
+            kotlinx.coroutines.selects.select<Unit> {
+                everyone.onAwait { }
+                twoGood.onAwait { }
+            }
+        }
+        // Not cancelled: a slow addon keeps going and its answer is ready the next time.
+        Log.i(TAG, "addons: ${collected.joinToString { "${it.addon} ${it.streams.size}" }}")
+        return collected.flatMap { addons.toServers(it.addon, it.streams, torrents) }
+    }
+
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private const val ADDON_PATIENCE_MS = 20_000L
+    private const val GRACE_MS = 3_000L
 
     suspend fun resolve(server: Video.Server): Source.State = withContext(Dispatchers.IO) {
         runCatching {

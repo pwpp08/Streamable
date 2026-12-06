@@ -24,6 +24,12 @@ class StreamFlixApp private constructor() {
 
     val applicationContext = android.content.Context()
 
+    /** The shared torrent engine asks for the ActivityManager to size its session; nothing else is offered. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> getSystemService(type: Class<T>): T =
+        if (type == android.app.ActivityManager::class.java) android.app.ActivityManager() as T
+        else error("no ${type.simpleName} on desktop")
+
     companion object {
         val instance: StreamFlixApp by lazy { StreamFlixApp() }
     }

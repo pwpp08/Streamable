@@ -18,8 +18,8 @@ object UserPreferences {
     private const val DEFAULT_PROVIDER_NAME = "TMDb (en)"
     private const val DEFAULT_STREAMINGCOMMUNITY_DOMAIN = "streamingunity.fun"
 
-    /** Nothing below this is picked automatically. */
-    const val MIN_RESOLUTION = 1080
+    /** Nothing below this is picked automatically: 1080p, or the start quality when that is lower. */
+    val MIN_RESOLUTION: Int get() = minOf(1080, START_RESOLUTION)
 
     private val file = File(StreamFlixApp.instance.dataDir, "settings.properties")
     private val props = Properties().apply {
@@ -66,8 +66,16 @@ object UserPreferences {
         get() = 2160
         set(@Suppress("UNUSED_PARAMETER") value) = Unit
 
-    /** Height playback starts at. 4K is only ever reached by the background upgrade. */
-    const val START_RESOLUTION = 1080
+    /** The start qualities offered in Settings. */
+    val START_CHOICES = listOf(720, 1080, 2160)
+
+    /** Height playback starts at (Settings > Playback > Start quality); 1080p unless set. */
+    val START_RESOLUTION: Int
+        get() = get("START_RESOLUTION")?.toIntOrNull()?.takeIf { it in START_CHOICES } ?: 1080
+
+    var startResolution: Int
+        get() = START_RESOLUTION
+        set(value) = set("START_RESOLUTION", value.toString())
 
     /** Whether to look for a working 4K server in the background and switch to it. */
     var upgrade4k: Boolean

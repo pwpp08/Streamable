@@ -6,6 +6,12 @@ StreamFlix for Windows and macOS: the phone app's sources and look on a big scre
 
 VLC is built in; nothing else to install.
 
+**New in 1.1.9**
+- The phone app's new start (1.0.52 to 1.0.57): PlavioHD (real 4K and 1080p) and HdHub are built in, the addons are asked next to the other servers and playback goes ahead as soon as good web streams are in, instead of waiting for the slowest addon.
+- No more 30 s wait before the addons are asked when the IMDb lookup hangs; addon details are kept between launches.
+- Settings → Playback → Start quality: 720p, 1080p (default) or 4K. The background 4K upgrade still works from 720p and 1080p.
+- Torrents get their file list from a public .torrent cache first, so they start much sooner.
+
 **New in 1.1.8**
 - Obscure titles are hidden: TMDb stubs and clips with no poster and no votes no longer show up in rows. Settings → Sources → Hide obscure titles turns it off.
 - The shared fixes from the phone app up to 1.0.35 (PenguPlay answers kept and checked before use, steadier source ordering).

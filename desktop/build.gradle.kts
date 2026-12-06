@@ -8,7 +8,7 @@ plugins {
     id("org.jetbrains.compose") version "1.12.2"
 }
 
-val appVersion = "1.1.8"
+val appVersion = "1.1.9"
 
 kotlin {
     jvmToolchain(17)
@@ -42,6 +42,7 @@ val syncSharedSources by tasks.registering(Sync::class) {
             "torrent/StremioAddons.kt",
             "torrent/TorrentBrowser.kt",
             "torrent/TorrentEngine.kt",
+            "torrent/TorrentCache.kt",
             "utils/TMDb3.kt",
             "utils/TmdbUtils.kt",
             "utils/FuzzySearch.kt",

@@ -78,7 +78,12 @@ fun SettingsScreen(onThemeChanged: () -> Unit) {
             ScreenHeader("Settings")
 
             SettingsGroup("Playback") {
-                SettingRow("Upgrade to 4K in the background", "Playback starts at 1080p. A 4K server is tested quietly and, only if it holds up, swapped in without a break.") {
+                SettingRow("Start quality", "The quality playback starts at; a server picked by hand may go higher.") {
+                    ConnectedToggle(UserPreferences.START_CHOICES, UserPreferences.startResolution, { if (it >= 2160) "4K" else "${it}p" }) {
+                        UserPreferences.startResolution = it
+                    }
+                }
+                SettingRow("Upgrade to 4K in the background", "When playback starts below 4K, a 4K server is tested quietly and, only if it holds up, swapped in without a break.") {
                     Switch(UserPreferences.upgrade4k, { UserPreferences.upgrade4k = it })
                 }
                 SettingRow("Play the next episode automatically") {
