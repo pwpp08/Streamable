@@ -268,6 +268,45 @@ object StreamCatalog {
         StreamSort.SEEDERS -> options.sortedByDescending { it.seeders ?: Int.MAX_VALUE }
     }
 
+    private const val WEB_PER_QUALITY = 2
+    private const val TORRENTS_PER_QUALITY = 2
+
+    /**
+     * Fewer, better rows. Web links: per addon and quality at most [WEB_PER_QUALITY], one per host
+     * (an addon's mirrors of one host fail together), Cinejoy Sirius kept first. Torrents: the best
+     * [TORRENTS_PER_QUALITY] per quality (source, then seeders). Streams whose description names only
+     * languages the viewer doesn't speak are dropped, unless the viewer filtered by language themselves.
+     */
+    fun tidy(options: List<StreamOption>, spoken: Collection<String>, keepAllLanguages: Boolean = false): List<StreamOption> {
+        val langs = spoken.map { it.uppercase() }.toSet()
+        fun understood(o: StreamOption) = keepAllLanguages || o.languages.isEmpty() || o.languages.any { it in langs }
+        val kept = options.filter(::understood)
+
+        val web = ArrayList<StreamOption>()
+        kept.filter { !it.torrent }
+            .groupBy { it.addon to it.resolution }
+            .forEach { (_, group) ->
+                val sirius = group.filter { it.host?.contains("sirius", ignoreCase = true) == true }
+                val hosts = HashSet<String>()
+                (sirius + (group - sirius.toSet())).forEach { o ->
+                    val host = o.host ?: hostOf(o) ?: o.id
+                    if (hosts.size < WEB_PER_QUALITY && hosts.add(host)) web += o
+                }
+            }
+        val torrents = kept.filter { it.torrent }
+            .groupBy { it.resolution }
+            .flatMap { (_, group) ->
+                group.sortedWith(compareByDescending<StreamOption> { sourceRank(it.source) }.thenByDescending { it.seeders ?: 0 })
+                    .take(TORRENTS_PER_QUALITY)
+            }
+        // The original order is kept (it is each addon's own ranking); sorting happens afterwards.
+        val keep = (web + torrents).map { it.id }.toHashSet()
+        return options.filter { it.id in keep }
+    }
+
+    private fun hostOf(o: StreamOption): String? =
+        runCatching { java.net.URI(o.server.src).host }.getOrNull()?.removePrefix("www.")
+
     /** The languages present in a list, most common first, for the filter's choices. */
     fun languagesIn(options: List<StreamOption>): List<String> =
         options.flatMap { it.languages }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }

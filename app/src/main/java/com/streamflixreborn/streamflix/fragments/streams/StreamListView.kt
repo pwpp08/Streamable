@@ -174,7 +174,12 @@ class StreamListView @JvmOverloads constructor(context: Context, attrs: Attribut
         val addons = all.map { it.addon }.distinct()
         if (tab != null && tab !in addons) tab = null
         val inTab = if (tab == null) all else all.filter { it.addon == tab }
-        val shown = StreamCatalog.sort(StreamCatalog.filter(inTab, filter), filter.sort)
+        val tidy = StreamCatalog.tidy(
+            StreamCatalog.filter(inTab, filter),
+            com.streamflixreborn.streamflix.utils.UserPreferences.spokenLanguages,
+            keepAllLanguages = filter.languages.isNotEmpty(),
+        )
+        val shown = StreamCatalog.sort(tidy, filter.sort)
 
         val activeFilters = listOf(
             filter.resolutions.isNotEmpty(), filter.sources.isNotEmpty(), filter.codecs.isNotEmpty(), filter.languages.isNotEmpty(),

@@ -44,9 +44,19 @@ object StremioAddons {
         return url.takeIf { it.length > 10 }
     }
 
-    /** Links built into the app at build time (separated by |), then the ones the viewer pasted. */
+    /**
+     * Free web-stream addons built in for everyone (no account, no personal settings in the link).
+     * Measured 2026-12-06: PlavioHD real 4K/1080p starting in about 0.5 s; HdHub answers in about 0.3 s
+     * with fast 1080p links.
+     */
+    private val BUILT_IN = listOf(
+        "https://hd.plavio.site",
+        "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9",
+    )
+
+    /** Links built into the app at build time (separated by |), the free built-in ones, then the ones the viewer pasted. */
     fun configured(text: String = UserPreferences.stremioAddons): List<String> =
-        (com.streamflixreborn.streamflix.BuildConfig.DEFAULT_ADDONS.split('|') + text.lines()).mapNotNull(::normalize).distinct()
+        (com.streamflixreborn.streamflix.BuildConfig.DEFAULT_ADDONS.split('|') + BUILT_IN + text.lines()).mapNotNull(::normalize).distinct()
 
     private val names = ConcurrentHashMap<String, String>()
 

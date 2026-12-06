@@ -90,4 +90,33 @@ class StreamCatalogTest {
         assertEquals("a-1080", parsed[0].torrent?.group)
         assertEquals("b-web", parsed[1].direct?.group)
     }
+
+    @Test
+    fun tidyKeepsTheBestFewPerAddonAndQuality() {
+        val offers = listOf(
+            StremioAddons.Offer("PenguPlay", listOf(
+                web("https://a/1.m3u8", 1080, "PenguPlay 1080p | Source: Arctic | Audio: English"),
+                web("https://a/2.m3u8", 1080, "PenguPlay 1080p | Source: Arctic | Audio: English"),
+                web("https://a/3.m3u8", 1080, "PenguPlay 1080p | Source: Arctic | Audio: English"),
+                web("https://b/1.m3u8", 1080, "PenguPlay 1080p | Source: Polar | Audio: English"),
+                web("https://c/1.m3u8", 1080, "PenguPlay 1080p | Source: Cinejoy Sirius | Audio: English"),
+            )),
+            StremioAddons.Offer("PlavioHD", listOf(
+                web("https://p/ru.mkv", 1080, "MovieBox 1080p | Audio: Russian"),
+                web("https://p/en.mkv", 1080, "MovieBox 1080p | Audio: English, French"),
+            )),
+            StremioAddons.Offer("Torrentio", (1..5).map { n ->
+                torrent(n.toString().repeat(40), "Show.S01E01.1080p.WEB-DL.x264", 1080, n * 10)
+            }),
+        )
+        val tidy = StreamCatalog.tidy(StreamCatalog.build(offers, torrentsAllowed = true), listOf("en", "hu"))
+        val pengu = tidy.filter { it.addon == "PenguPlay" }
+        assertEquals("two hosts, Cinejoy Sirius first", 2, pengu.size)
+        assertTrue(pengu.any { it.host == "Cinejoy Sirius" })
+        assertEquals(listOf("https://p/en.mkv"), tidy.filter { it.addon == "PlavioHD" }.map { it.server.src })
+        assertEquals("best two torrents by seeders", listOf(50, 40), tidy.filter { it.torrent }.mapNotNull { it.seeders }.sortedDescending())
+        // A language the viewer picked in the filters is kept.
+        val russian = StreamCatalog.tidy(StreamCatalog.build(offers, true), listOf("en"), keepAllLanguages = true)
+        assertTrue(russian.any { it.server.src == "https://p/ru.mkv" })
+    }
 }
