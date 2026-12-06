@@ -255,6 +255,17 @@ class PlayerViewModel(
     @Volatile
     private var listedGood: Set<String> = emptySet()
 
+    /** The provider's own servers (720p at best): kept after the addon streams, also the ones that come late. */
+    @Volatile
+    private var baseIds: Set<String> = emptySet()
+
+    /** Done once the addons that answered after the list was used have been added to it. */
+    @Volatile
+    private var slowerAddons: Job? = null
+
+    private fun arranged(list: List<Video.Server>): List<Video.Server> =
+        list.distinctBy { it.id }.sortedBy { if (it.id in baseIds) 1 else 0 }
+
     /** The offers, through the saved filters, the tidy-up and the sort, as options. */
     private fun ordered(
         offers: List<com.streamflixreborn.streamflix.torrent.StremioAddons.Offer>,
@@ -313,10 +324,11 @@ class PlayerViewModel(
         listedGood = list.filter(::isGood).map { it.id }.toSet()
         StartTimeline.mark("stream list: ${list.size} after filters and tidy-up (${collected.joinToString { "${it.addon} ${it.streams.size}" }})")
         if (!everyone.isCompleted) {
-            viewModelScope.launch(Dispatchers.IO) {
+            slowerAddons = viewModelScope.launch(Dispatchers.IO) {
                 everyone.await()
                 val full = ordered(collected.toList(), torrents, filter, type)
                 listedGroups = listedGroups + full.associate { it.server.id to it.group }
+                listedGood = listedGood + full.filter(::isGood).map { it.id }
                 addLate(full.map { it.server }, "slower addons answered")
             }
         }
@@ -324,13 +336,15 @@ class PlayerViewModel(
     }
 
     /** Streams that arrived after the list was used: kept for "Try next" and shown in the picker. */
-    private fun addLate(extra: List<Video.Server>, why: String) {
+    private fun addLate(extra: List<Video.Server>, why: String, fromProvider: Boolean = false) {
+        if (fromProvider) baseIds = baseIds + extra.map { it.id }
         val fresh = extra.filter { s -> servers.none { it.id == s.id } && lateListed.none { it.id == s.id } }
         if (fresh.isEmpty()) return
         lateListed = (lateListed + fresh).distinctBy { it.id }
         StartTimeline.addon("$why: ${fresh.size} more streams")
         if (servers.isNotEmpty()) {
-            servers = (servers + fresh).distinctBy { it.id }
+            // Late addon streams go before the provider's servers, so "next" reaches them first.
+            servers = arranged(servers + fresh)
             viewModelScope.launch { _state.emit(State.ServersAdded(servers)) }
         }
     }
@@ -364,7 +378,8 @@ class PlayerViewModel(
                 StartTimeline.mark("resuming on the saved stream ${saved.name}")
                 autoChain = true
                 val base = withTimeoutOrNull(BASE_GRACE_MS) { baseJob.await() }
-                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered") } }
+                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered", fromProvider = true) } }
+                baseIds = baseIds + base.map { it.id }
                 chosenTorrentId = saved.id
                 chosenTorrentName = saved.name
                 resumedId = saved.id
@@ -381,8 +396,9 @@ class PlayerViewModel(
             // With a good web stream to start on, the provider's own list (720p at best) is not waited for.
             val base = if (listedGood.isNotEmpty() && picked == null) {
                 withTimeoutOrNull(BASE_GRACE_MS) { baseJob.await() }
-                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered") } }
+                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered", fromProvider = true) } }
             } else baseJob.await()
+            baseIds = baseIds + base.map { it.id }
             // Resuming: the stream that played this title last time, matched by name (web links change).
             val last = StickyServers.get(StreamFlixApp.instance, stickyKey)
             val lastKey = last?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it) }
@@ -420,7 +436,7 @@ class PlayerViewModel(
      */
     fun startPlayback(servers: List<Video.Server>, preferredServerName: String?) {
         if (servers.isEmpty()) return
-        this.servers = (servers + lateListed).distinctBy { it.id }
+        this.servers = arranged(servers + lateListed)
         val sticky = StickyServers.get(StreamFlixApp.instance, stickyKey)
         stickyName = sticky
         ranked = ServerRanker.rank(servers, preferredName = chosenTorrentName ?: preferredServerName, stickyName = sticky)
@@ -532,8 +548,36 @@ class PlayerViewModel(
 
     /** The app's own choice failed: the next stream of the list that has not failed starts, on its own. */
     private fun advance(after: Video.Server) {
-        servers = (servers + lateListed).distinctBy { it.id }
-        val next = servers.firstOrNull { it.id !in failedIds && it.id != after.id }
+        val next = nextAuto(after)
+        val pending = slowerAddons
+        if ((next == null || next.id !in listedGood) && pending != null && pending.isActive) {
+            // No 1080p web stream left, but some addons are still answering: wait for them a little
+            // rather than dropping to the provider's 720p.
+            StartTimeline.mark("no good stream left; waiting up to ${SLOWER_WAIT_MS} ms for the slower addons")
+            viewModelScope.launch(Dispatchers.IO) {
+                withTimeoutOrNull(SLOWER_WAIT_MS) { pending.join() }
+                if (autoChain) advanceTo(after, nextAuto(after))
+            }
+            return
+        }
+        advanceTo(after, next)
+    }
+
+    /**
+     * The stream the app moves to on its own: a good web stream (1080p or more) before anything else,
+     * preferably from an addon none of whose streams has failed yet (one dead host link means its twin
+     * is often dead too), then the rest in list order, the provider's servers last.
+     */
+    private fun nextAuto(after: Video.Server, skip: (Video.Server) -> Boolean = { false }): Video.Server? {
+        servers = arranged(servers + lateListed)
+        val pool = servers.filter { it.id !in failedIds && it.id != after.id && !skip(it) }
+        fun addonOf(s: Video.Server) = s.name.substringBefore(' ')
+        val failedAddons = servers.filter { it.id in failedIds || it.id == after.id }.map(::addonOf).toSet()
+        val good = pool.filter { it.id in listedGood }
+        return good.firstOrNull { addonOf(it) !in failedAddons } ?: good.firstOrNull() ?: pool.firstOrNull()
+    }
+
+    private fun advanceTo(after: Video.Server, next: Video.Server?) {
         if (next == null) {
             StartTimeline.finish("no stream left to try")
             viewModelScope.launch { _state.emit(State.ManualServerFailed(after)) }
@@ -665,8 +709,7 @@ class PlayerViewModel(
                 loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
                 lateListed = runCatching { pending.await() }.getOrDefault(emptyList())
             }
-            servers = (servers + lateListed).distinctBy { it.id }
-            val next = servers.firstOrNull { it.id !in failedIds && addons.sameStream(it.name) !in noticeKeys }
+            val next = nextAuto(server) { addons.sameStream(it.name) in noticeKeys }
             if (next == null) {
                 StartTimeline.finish("no stream left after the notice")
                 _state.emit(State.FailedLoadingVideo(Exception("No more streams"), server))
@@ -1210,6 +1253,7 @@ class PlayerViewModel(
         private const val NEXT_ADDONS_PATIENCE_MS = 60_000L
         private const val FIRST_GOOD_GRACE_MS = 1_500L
         private const val BASE_GRACE_MS = 300L
+        private const val SLOWER_WAIT_MS = 10_000L
         private const val PICK_GRACE_MS = 700L
         private const val LATE_SWITCH_WINDOW_MS = 75_000L
         private const val MIN_TO_COMPARE = 3

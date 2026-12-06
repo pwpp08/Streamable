@@ -49,6 +49,25 @@ class AddonAnswerFiles(private val dir: File) : StremioAddons.AnswerStore {
         runCatching { fileFor(url).delete() }
     }
 
+    /** Manifests live next to the answers, also named by a hash, so the link never shows in a file name. */
+    private val manifestDir = File(dir.parentFile ?: dir, "addon-manifests")
+
+    private fun manifestFile(base: String): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest(base.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(manifestDir, hash.take(32) + ".json")
+    }
+
+    override fun loadManifest(base: String): String? = runCatching {
+        manifestFile(base).takeIf { it.exists() }?.readText()
+    }.getOrNull()
+
+    override fun saveManifest(base: String, json: String) {
+        runCatching {
+            manifestDir.mkdirs()
+            manifestFile(base).writeText(json)
+        }
+    }
+
     private fun streamTo(s: AddonStream): JsonObject = JsonObject().apply {
         s.torrent?.let { t ->
             add("torrent", JsonObject().apply {

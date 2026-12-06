@@ -68,24 +68,26 @@ object StremioAddons {
      * The request path for [base], in the id form its manifest asks for (IMDb "tt…" or "tmdb:…"), or null when the
      * addon says it does not do this type. An addon whose manifest can't be read is asked with the IMDb id.
      */
-    private suspend fun pathFor(base: String, videoType: Video.Type, imdb: String?): String? {
-        if (!support.containsKey(base)) withTimeoutOrNull(8_000L) { manifest(base) }
+    private suspend fun pathFor(base: String, videoType: Video.Type, imdb: suspend (Long) -> String?): String? {
+        if (!support.containsKey(base)) {
+            // Read on an earlier run: used at once and read again in the background.
+            val saved = runCatching { store?.loadManifest(base) }.getOrNull()
+            if (saved != null && runCatching { readManifest(base, saved) }.getOrNull() != null) background.launch { manifest(base) }
+            else withTimeoutOrNull(MANIFEST_TIMEOUT_MS) { manifest(base) }
+        }
         val s = support[base]
         val type = if (videoType is Video.Type.Movie) "movie" else "series"
         if (s != null && s.types.isNotEmpty() && type !in s.types) return null
         val wantsImdb = s == null || s.prefixes.isEmpty() || s.prefixes.any { it.startsWith("tt") }
         val tmdbPrefix = s?.prefixes?.firstOrNull { it.startsWith("tmdb") }
-        val id = when {
-            wantsImdb && imdb != null -> imdb
-            tmdbPrefix != null -> {
-                val tmdbId = when (videoType) {
-                    is Video.Type.Movie -> videoType.id
-                    is Video.Type.Episode -> videoType.tvShow.id
-                }.takeIf { it.all(Char::isDigit) } ?: return null
-                tmdbPrefix.removeSuffix(":") + ":" + tmdbId
-            }
-            else -> return null
-        }
+        val tmdbId = when (videoType) {
+            is Video.Type.Movie -> videoType.id
+            is Video.Type.Episode -> videoType.tvShow.id
+        }.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        val tmdbPath = if (tmdbPrefix != null && tmdbId != null) tmdbPrefix.removeSuffix(":") + ":" + tmdbId else null
+        // An addon that also takes TMDb ids is not held up by a slow IMDb lookup.
+        val id = (if (wantsImdb) imdb(if (tmdbPath != null) QUICK_IMDB_MS else IMDB_WAIT_MS) else null)
+            ?: tmdbPath ?: return null
         return when (videoType) {
             is Video.Type.Movie -> "movie/$id"
             is Video.Type.Episode -> "series/$id:${videoType.season.number}:${videoType.number}"
@@ -93,35 +95,43 @@ object StremioAddons {
     }
 
     /** Reads an addon's manifest; null when it isn't a Stremio addon that offers streams. */
-    suspend fun manifest(baseUrl: String, client: OkHttpClient = NetworkClient.default): Addon? = withContext(Dispatchers.IO) {
+    suspend fun manifest(baseUrl: String, client: OkHttpClient = NetworkClient.default): Addon? = withContext(io) {
         runCatching {
-            val body = client.newCall(Request.Builder().url("$baseUrl/manifest.json").build()).execute().use {
+            // A hard limit: the stream list waits for this, and the shared client allows 30 s per step.
+            val quick = client.newBuilder().callTimeout(MANIFEST_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
+            val body = quick.newCall(Request.Builder().url("$baseUrl/manifest.json").build()).execute().use {
                 if (it.isSuccessful) it.body?.string() else null
             } ?: return@runCatching null
-            val json = JsonParser.parseString(body).asJsonObject
-            val resources = json.getAsJsonArray("resources")?.mapNotNull { r ->
-                when {
-                    r.isJsonPrimitive -> r.asString
-                    r.isJsonObject -> r.asJsonObject.get("name")?.asString
-                    else -> null
-                }
-            }.orEmpty()
-            if ("stream" !in resources) return@runCatching null
-            val name = json.get("name")?.asString?.trim().orEmpty().ifBlank { "Addon" }
-            names[baseUrl] = name
-            // What the addon says it answers: types and id prefixes, for the stream resource or the whole addon.
-            fun strings(o: JsonObject?, key: String) = o?.getAsJsonArray(key)?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString }
-            val streamResource = json.getAsJsonArray("resources")?.firstOrNull { it.isJsonObject && it.asJsonObject.get("name")?.asString == "stream" }?.asJsonObject
-            support[baseUrl] = Support(
-                types = (strings(streamResource, "types") ?: strings(json, "types")).orEmpty().toSet(),
-                prefixes = (strings(streamResource, "idPrefixes") ?: strings(json, "idPrefixes")).orEmpty(),
-            )
-            Addon(baseUrl, name)
+            readManifest(baseUrl, body)?.also { runCatching { store?.saveManifest(baseUrl, body) } }
         }.getOrNull()
     }
 
-    suspend fun nameOf(baseUrl: String): String = names[baseUrl] ?: manifest(baseUrl)?.name
-        ?: baseUrl.substringAfter("://").substringBefore('/')
+    /** Learns an addon's name and what it answers from its manifest; null when it offers no streams. */
+    private fun readManifest(baseUrl: String, body: String): Addon? {
+        val json = JsonParser.parseString(body).asJsonObject
+        val resources = json.getAsJsonArray("resources")?.mapNotNull { r ->
+            when {
+                r.isJsonPrimitive -> r.asString
+                r.isJsonObject -> r.asJsonObject.get("name")?.asString
+                else -> null
+            }
+        }.orEmpty()
+        if ("stream" !in resources) return null
+        val name = json.get("name")?.asString?.trim().orEmpty().ifBlank { "Addon" }
+        names[baseUrl] = name
+        // What the addon says it answers: types and id prefixes, for the stream resource or the whole addon.
+        fun strings(o: JsonObject?, key: String) = o?.getAsJsonArray(key)?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString }
+        val streamResource = json.getAsJsonArray("resources")?.firstOrNull { it.isJsonObject && it.asJsonObject.get("name")?.asString == "stream" }?.asJsonObject
+        support[baseUrl] = Support(
+            types = (strings(streamResource, "types") ?: strings(json, "types")).orEmpty().toSet(),
+            prefixes = (strings(streamResource, "idPrefixes") ?: strings(json, "idPrefixes")).orEmpty(),
+        )
+        return Addon(baseUrl, name)
+    }
+
+    private fun hostOf(baseUrl: String) = baseUrl.substringAfter("://").substringBefore('/')
+
+    suspend fun nameOf(baseUrl: String): String = names[baseUrl] ?: manifest(baseUrl)?.name ?: hostOf(baseUrl)
 
     /** Builds servers from every configured addon, asked in parallel; slow or broken ones are skipped. */
     class Servers(
@@ -134,11 +144,11 @@ object StremioAddons {
         suspend fun servers(videoType: Video.Type, refresh: Boolean = false): List<Video.Server> {
             val bases = addons()
             if (bases.isEmpty()) return emptyList()
-            val imdb = imdbIdFor(videoType) ?: return emptyList()
+            val imdb = withTimeoutOrNull(IMDB_WAIT_MS) { background.async { imdbIdFor(videoType) }.await() } ?: return emptyList()
             val path = pathFor(videoType, imdb)
             return coroutineScope {
                 bases.mapIndexed { index, base ->
-                    async(Dispatchers.IO) {
+                    async(io) {
                         val started = System.currentTimeMillis()
                         val tag = "addon ${index + 1}/${bases.size}"
                         // The list waits a limited time; a slow addon keeps going in the background and its
@@ -221,7 +231,12 @@ object StremioAddons {
 
     private val answers = ConcurrentHashMap<String, Cached>()
     private val asking = ConcurrentHashMap<String, CompletableDeferred<List<AddonStream>?>>()
-    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Addon requests each hold a thread while they wait. A pool of their own means other work filling the
+     * shared IO threads (64 at most) can never hold the stream list back.
+     */
+    private val io = Dispatchers.IO.limitedParallelism(48)
+    private val background = CoroutineScope(SupervisorJob() + io)
 
     /**
      * One addon request, kept alive in the background past the caller's patience. Answers are reused
@@ -279,7 +294,7 @@ object StremioAddons {
             .sortedBy { if (DirectPicker.sourceOf(it.label)?.contains("sirius", ignoreCase = true) == true) 0 else 1 }
             .firstOrNull() ?: return null
         val quick = client.newBuilder().callTimeout(ALIVE_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
-        return withContext(Dispatchers.IO) {
+        return withContext(io) {
             runCatching {
                 val request = Request.Builder().url(d.url).apply {
                     d.headers.forEach { (k, v) -> runCatching { header(k, v) } }
@@ -435,6 +450,10 @@ object StremioAddons {
         fun load(url: String): Pair<Long, List<AddonStream>>?
         fun save(url: String, at: Long, streams: List<AddonStream>)
         fun delete(url: String)
+
+        /** An addon's manifest, so a cold start asks for streams without reading the manifest first. */
+        fun loadManifest(base: String): String? = null
+        fun saveManifest(base: String, json: String) {}
     }
 
     @Volatile var store: AnswerStore? = null
@@ -488,19 +507,34 @@ object StremioAddons {
         patienceMs: Long = LIST_PATIENCE_MS,
         onEach: suspend (Offer) -> Unit = {},
     ): List<Offer> = coroutineScope {
-        val imdb = TorrentImdb.resolve(videoType)
+        val began = System.currentTimeMillis()
+        // Looked up on the side: a slow lookup holds back only the sources that can't do without it.
+        val imdbJob = background.async { runCatching { TorrentImdb.resolve(videoType) }.getOrNull() }
+        if (TorrentImdb.knownNow(videoType) == null) background.launch {
+            val found = imdbJob.await()
+            logger("IMDb id ${if (found != null) "found" else "not found"} in ${System.currentTimeMillis() - began} ms")
+        }
+        suspend fun imdbWithin(ms: Long): String? =
+            if (imdbJob.isCompleted) imdbJob.await() else withTimeoutOrNull(ms) { imdbJob.await() }
         val client = NetworkClient.default
         val sources = buildList {
             configured().forEach { add(it) }
             if (includeTorrentio) add(TORRENTIO)
         }.distinct()
         sources.mapIndexed { index, base ->
-            async(Dispatchers.IO) {
-                val name = if (base == TORRENTIO) "Torrentio" else nameOf(base)
-                val path = (if (base == TORRENTIO) imdb?.let { pathFor(videoType, it) } else pathFor(base, videoType, imdb))
-                    ?: return@async null
+            async(io) {
+                val tag = "list ${index + 1}/${sources.size}"
+                val path = if (base == TORRENTIO) imdbWithin(IMDB_WAIT_MS)?.let { pathFor(videoType, it) }
+                else pathFor(base, videoType) { ms -> imdbWithin(ms) }
+                if (path == null) {
+                    logger("$tag: not asked (no id it takes, or not this type) after ${System.currentTimeMillis() - began} ms")
+                    return@async null
+                }
+                val ready = System.currentTimeMillis() - began
+                if (ready > 1_000) logger("$tag: asked only after $ready ms (id or manifest)")
+                val name = if (base == TORRENTIO) "Torrentio" else names[base] ?: hostOf(base)
                 val streams = withTimeoutOrNull(patienceMs) {
-                    fetchJson(client, "$base/stream/$path.json", "list ${index + 1}/${sources.size}", false).await()
+                    fetchJson(client, "$base/stream/$path.json", tag, false).await()
                 }
                 if (streams.isNullOrEmpty()) null else Offer(name, streams).also { onEach(it) }
             }
@@ -519,6 +553,10 @@ object StremioAddons {
     private const val ANSWER_TTL_MS = 10 * 60_000L
     private const val KEEP_MS = 30L * 24 * 60 * 60_000L
     private const val ALIVE_TIMEOUT_MS = 3_000L
+    private const val MANIFEST_TIMEOUT_MS = 6_000L
+    /** How long a source that needs the IMDb id waits for it; one that can take the TMDb id waits [QUICK_IMDB_MS]. */
+    private const val IMDB_WAIT_MS = 6_000L
+    private const val QUICK_IMDB_MS = 1_500L
     private const val MEASURE_TIMEOUT_MS = 3_000L
     private const val MEASURE_CANDIDATES = 8
     private const val WARM_LINKS = 3

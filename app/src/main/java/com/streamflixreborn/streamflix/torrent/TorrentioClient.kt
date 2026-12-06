@@ -7,6 +7,7 @@ import com.streamflixreborn.streamflix.utils.NetworkClient
 import com.streamflixreborn.streamflix.utils.TMDb3
 import com.streamflixreborn.streamflix.utils.UserPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -169,6 +170,15 @@ object TorrentCandidateSelector {
 /** Resolves the IMDb id Torrentio needs, from the models first and TMDb external ids otherwise. */
 object TorrentImdb {
     private val cache = ConcurrentHashMap<String, String>()
+    private val pending = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<String?>>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private const val LOOKUP_TIMEOUT_MS = 10_000L
+
+    /** The IMDb id without asking anyone: from the title itself or an earlier lookup. */
+    fun knownNow(type: Video.Type): String? = when (type) {
+        is Video.Type.Movie -> type.imdbId?.takeIf { it.startsWith("tt") } ?: cache["m:${type.id}"]
+        is Video.Type.Episode -> type.tvShow.imdbId?.takeIf { it.startsWith("tt") } ?: cache["t:${type.tvShow.id}"]
+    }
 
     suspend fun resolve(type: Video.Type): String? = when (type) {
         is Video.Type.Movie -> type.imdbId?.takeIf { it.startsWith("tt") }
@@ -184,9 +194,15 @@ object TorrentImdb {
 
     private suspend fun lookup(key: String, fetch: suspend () -> String?): String? {
         cache[key]?.let { return it }
-        val id = runCatching { fetch() }.getOrNull()?.takeIf { it.startsWith("tt") } ?: return null
-        cache[key] = id
-        return id
+        // One lookup per title at a time, and nobody waits on it for long: a TMDb request can hang for 30 s.
+        val job = pending.computeIfAbsent(key) {
+            scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                runCatching { fetch() }.getOrNull()?.takeIf { it.startsWith("tt") }?.also { cache[key] = it }
+            }
+        }
+        job.invokeOnCompletion { pending.remove(key, job) }
+        job.start()
+        return kotlinx.coroutines.withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { job.await() }
     }
 }
 
