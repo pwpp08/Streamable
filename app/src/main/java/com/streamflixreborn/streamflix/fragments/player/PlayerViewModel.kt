@@ -519,6 +519,47 @@ class PlayerViewModel(
         launchPlayback { playWithFailover(null, failover = true) }
     }
 
+    /** Stream keys (by [StremioAddons.sameStream]) that played a short notice instead of this title. */
+    private val noticeKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * [server] played a short "no proper streams" notice instead of the video. Not a choice to keep:
+     * it is crossed off (with its other copies), forgotten for resuming, and the next stream plays,
+     * even when it was the top of the list or the saved one.
+     */
+    fun onNoticeVideo(server: Video.Server, durationMs: Long) {
+        if (server.id != currentServerId) return
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        StartTimeline.mark("${server.name} played a ${durationMs / 1000} s notice, not the video; trying the next stream")
+        Log.w(TAG, "${server.name}: ${durationMs / 1000} s notice instead of the video")
+        failedIds += server.id
+        resolved.remove(server.id)
+        noticeKeys += addons.sameStream(server.name)
+        if (LastStreams.get(StreamFlixApp.instance, lastStreamKey)?.id == server.id || resumedId == server.id) {
+            LastStreams.forget(StreamFlixApp.instance, lastStreamKey)
+        }
+        val pending = resumeFallback.takeIf { resumedId == server.id }
+        resumedId = null
+        resumeFallback = null
+        manualServerId = null
+        currentServerId = null
+        viewModelScope.launch(Dispatchers.IO) {
+            if (pending != null) {
+                loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
+                lateListed = runCatching { pending.await() }.getOrDefault(emptyList())
+            }
+            servers = (servers + lateListed).distinctBy { it.id }
+            val next = servers.firstOrNull { it.id !in failedIds && addons.sameStream(it.name) !in noticeKeys }
+            if (next == null) {
+                StartTimeline.finish("no stream left after the notice")
+                _state.emit(State.FailedLoadingVideo(Exception("No more streams"), server))
+                return@launch
+            }
+            ranked = (ranked + next).distinctBy { it.id }
+            getVideo(next)
+        }
+    }
+
     /** [server] is playing fine; remember it for this title. */
     fun onPlaybackStarted(server: Video.Server) {
         if (firstPlayAt == 0L) firstPlayAt = SystemClock.elapsedRealtime()
@@ -558,6 +599,15 @@ class PlayerViewModel(
     fun prefetchNextEpisode(episode: Video.Type.Episode, preferredServerName: String?) {
         val provider = UserPreferences.currentProvider ?: return
         if (prefetchJob?.isActive == true || NextEpisodePrefetch.isPrepared(episode.id, provider.name)) return
+        // The addons too (PenguPlay can take 10 s to answer): the answer is kept, so the next
+        // episode's stream list is there at once instead of being waited for.
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        if (addons.configured().isNotEmpty() || UserPreferences.torrentEnabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { addons.offers(episode, includeTorrentio = UserPreferences.torrentEnabled, patienceMs = NEXT_ADDONS_PATIENCE_MS) }
+                    .onSuccess { offers -> Log.d(TAG, "next episode: addons answered (${offers.joinToString { "${it.addon} ${it.streams.size}" }})") }
+            }
+        }
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             val servers = try {
                 provider.getServers(episode.id, episode)
@@ -1040,6 +1090,7 @@ class PlayerViewModel(
         /** After the first server resolves, wait this long for better-ranked ones. */
         /** How long the player waits for the addons before choosing from the streams that did answer. */
         private const val STREAM_LIST_PATIENCE_MS = 45_000L
+        private const val NEXT_ADDONS_PATIENCE_MS = 60_000L
         private const val PICK_GRACE_MS = 700L
         private const val LATE_SWITCH_WINDOW_MS = 75_000L
         private const val MIN_TO_COMPARE = 3

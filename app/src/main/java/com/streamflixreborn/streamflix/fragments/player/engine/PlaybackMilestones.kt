@@ -125,6 +125,13 @@ class UpNextController(private val ui: Ui) {
 
     fun onTick(positionMs: Long, durationMs: Long, creditsStartMs: Long?) {
         if (durationMs <= 0) return
+        if (NoticeVideo.isNotice(durationMs)) {
+            if (secondsLeft != null) {
+                secondsLeft = null
+                ui.hideUpNext()
+            }
+            return
+        }
         val remaining = durationMs - positionMs
 
         if (!prepared && (positionMs >= durationMs * PREPARE_AT_PROGRESS || remaining <= FALLBACK_LEAD_MS * 2)) {

@@ -202,6 +202,7 @@ class PlayerMobileFragment : Fragment() {
     /** Subtitle/audio/speed/sideloaded subtitles of the stream being replaced (see PlaybackSnapshot). */
     private var pendingSnapshot: PlaybackSnapshot? = null
     private var stickyReportedServerId: String? = null
+    private var noticeReportedServerId: String? = null
     private lateinit var progressHandler: android.os.Handler
     private lateinit var progressRunnable: Runnable
     /** Checks the intro/recap window more often than the 1 s progress tick, so the pill is on time. */
@@ -1145,6 +1146,15 @@ class PlayerMobileFragment : Fragment() {
             if (playbackState == Player.STATE_READY) {
                 binding.nextUi.model.isLoading = false
                 val server = currentServer ?: return
+                if (com.streamflixreborn.streamflix.fragments.player.engine.NoticeVideo.isNotice(player.duration)) {
+                    // A short "no streams" notice instead of the video: move on to the next stream.
+                    if (noticeReportedServerId != server.id) {
+                        noticeReportedServerId = server.id
+                        player.pause()
+                        viewModel.onNoticeVideo(server, player.duration)
+                    }
+                    return
+                }
                 if (stickyReportedServerId != server.id) {
                     stickyReportedServerId = server.id
                     viewModel.onPlaybackStarted(server)
