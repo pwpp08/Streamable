@@ -35,15 +35,42 @@ class TorrentUnavailableException(message: String) : FileNotFoundException(messa
  */
 object TorrentEngine {
     private const val TAG = "TorrentEngine"
-    private const val METADATA_TIMEOUT_S = 30
-    private const val STALL_TIMEOUT_MS = 40_000L
+    // Like Stremio's server: a torrent gets time to find its peers instead of being dropped after a few
+    // seconds. The viewer sees the progress (peers, speed, buffered) and can try another stream.
+    private const val METADATA_TIMEOUT_MS = 120_000L
+    private const val CACHE_TIMEOUT_MS = 4_000L
+    private const val STALL_TIMEOUT_MS = 180_000L
     private const val IDLE_STOP_MS = 30_000L
-    private const val WINDOW_AHEAD_BYTES = 40L shl 20
-    private const val URGENT_BYTES = 8L shl 20
     private const val TAIL_BYTES = 3L shl 20
     private const val STATS_INTERVAL_MS = 4_000L
-    private const val MAX_CONNECTIONS = 45
     private const val UPLOAD_LIMIT_BPS = 128 * 1024
+
+    /** Phones get a full-strength session; a 1 GB projector keeps the light one. */
+    private val strong: Boolean by lazy {
+        runCatching {
+            val am: android.app.ActivityManager = StreamFlixApp.instance.getSystemService(android.app.ActivityManager::class.java)
+            val lowRam = am.isLowRamDevice
+            !lowRam && am.memoryClass >= 192
+        }.getOrDefault(false)
+    }
+    private val MAX_CONNECTIONS get() = if (strong) 200 else 45
+    private val WINDOW_AHEAD_BYTES get() = if (strong) 120L shl 20 else 40L shl 20
+    private val URGENT_BYTES get() = if (strong) 16L shl 20 else 8L shl 20
+
+    /** What the player shows under its spinner while a torrent loads. */
+    data class Progress(val findingPeers: Boolean, val seconds: Int, val peers: Int, val bytesPerSecond: Long, val bufferedPercent: Int)
+
+    @Volatile private var opening: Pair<TorrentHandle, Long>? = null
+
+    fun progress(): Progress? {
+        opening?.let { (h, since) ->
+            val st = runCatching { h.status() }.getOrNull()
+            return Progress(true, ((System.currentTimeMillis() - since) / 1000).toInt(), st?.numPeers() ?: 0, st?.downloadRate()?.toLong() ?: 0L, 0)
+        }
+        val a = synchronized(lock) { active } ?: return null
+        val st = a.status() ?: return null
+        return Progress(false, 0, st.numPeers(), st.downloadRate().toLong(), a.bufferedPercent())
+    }
     private val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts")
 
     internal val DEFAULT_TRACKERS = listOf(
@@ -53,6 +80,16 @@ object TorrentEngine {
         "udp://exodus.desync.com:6969/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.dler.org:6969/announce",
+        "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://opentracker.i2p.rocks:6969/announce",
+        "udp://tracker.internetwarriors.net:1337/announce",
+        "udp://tracker.leechers-paradise.org:6969/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.moeking.me:6969/announce",
+        "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://9.rarbg.com:2810/announce",
+        "http://tracker.openbittorrent.com:80/announce",
+        "udp://tracker.cyberia.is:6969/announce",
     )
 
     private val lock = Any()
@@ -121,14 +158,24 @@ object TorrentEngine {
             setEnableLsd(false)
             setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
             setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
-            setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 400)
-            setInteger(settings_pack.int_types.aio_threads.swigValue(), 2)
-            // Low-RAM / weak-CPU tuning: few half-open connects, short request queues, few upload slots.
-            setInteger(settings_pack.int_types.connection_speed.swigValue(), 8)
-            setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 60)
-            setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 100)
-            setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 4)
-            setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 2 shl 20)
+            if (strong) {
+                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 3000)
+                setInteger(settings_pack.int_types.aio_threads.swigValue(), 4)
+                setInteger(settings_pack.int_types.connection_speed.swigValue(), 40)
+                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+                setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 500)
+                setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 8)
+                setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 16 shl 20)
+            } else {
+                setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 400)
+                setInteger(settings_pack.int_types.aio_threads.swigValue(), 2)
+                // Low-RAM / weak-CPU tuning: few half-open connects, short request queues, few upload slots.
+                setInteger(settings_pack.int_types.connection_speed.swigValue(), 8)
+                setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 60)
+                setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 100)
+                setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 4)
+                setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 2 shl 20)
+            }
             setInteger(settings_pack.int_types.checking_mem_usage.swigValue(), 64)
             setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 256 * 1024)
             setEnableDht(true)
@@ -153,19 +200,52 @@ object TorrentEngine {
             }
         }
         val started = System.currentTimeMillis()
-        Log.i(TAG, "fetching metadata for ${spec.infoHash} (dht nodes=${sm.dhtNodes()})")
-        val data = try {
-            sm.fetchMagnet(magnet, METADATA_TIMEOUT_S, dir)
-        } catch (e: Exception) {
-            null
-        }
+        Log.i(TAG, "adding ${spec.infoHash} (dht nodes=${sm.dhtNodes()})")
+        // The magnet is added as the torrent itself: the peers that send the metadata stay connected and
+        // send the film too, instead of being dropped and found again.
+        val hash = Sha1Hash.parseHex(spec.infoHash)
+        sm.find(hash)?.takeIf { it.isValid }?.let { old -> runCatching { sm.remove(old, SessionHandle.DELETE_FILES) } }
+        // The file list from a public cache when it has it (a second, instead of waiting for peers to send it).
+        val cached = TorrentCache.fetch(spec.infoHash, CACHE_TIMEOUT_MS)?.let { runCatching { TorrentInfo.bdecode(it) }.getOrNull() }
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("torrent open interrupted")
-        if (data == null) {
-            Log.w(TAG, "no metadata after ${(System.currentTimeMillis() - started) / 1000}s, dht nodes=${sm.dhtNodes()}")
-            scheduleIdleStopIfUnused()
-            throw TorrentUnavailableException("No peers found for this torrent")
+        if (cached != null) {
+            val idx = chooseFile(cached, spec.fileIdx)
+            val priorities = Array(cached.numFiles()) { if (it == idx) Priority.DEFAULT else Priority.IGNORE }
+            sm.download(cached, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            Log.i(TAG, "file list from the cache in ${System.currentTimeMillis() - started} ms")
+        } else {
+            sm.download(magnet, dir, TorrentFlags.SEQUENTIAL_DOWNLOAD)
         }
-        val info = TorrentInfo.bdecode(data)
+        val handle = waitForHandle(sm, hash) ?: throw TorrentUnavailableException("Torrent could not be added")
+        if (cached != null) {
+            (spec.trackers + DEFAULT_TRACKERS).distinct().forEach { url -> runCatching { handle.addTracker(org.libtorrent4j.AnnounceEntry(url)) } }
+            runCatching { handle.forceReannounce() }
+            runCatching { handle.forceDHTAnnounce() }
+        }
+        opening = handle to started
+        try {
+            while (!handle.status().hasMetadata()) {
+                if (Thread.currentThread().isInterrupted) {
+                    runCatching { sm.remove(handle, SessionHandle.DELETE_FILES) }
+                    throw InterruptedIOException("torrent open interrupted")
+                }
+                if (System.currentTimeMillis() - started > METADATA_TIMEOUT_MS) {
+                    Log.w(TAG, "no metadata after ${(System.currentTimeMillis() - started) / 1000}s, peers=${handle.status().numPeers()} dht nodes=${sm.dhtNodes()}")
+                    runCatching { sm.remove(handle, SessionHandle.DELETE_FILES) }
+                    scheduleIdleStopIfUnused()
+                    throw TorrentUnavailableException("No peers found for this torrent")
+                }
+                try {
+                    Thread.sleep(200)
+                } catch (e: InterruptedException) {
+                    runCatching { sm.remove(handle, SessionHandle.DELETE_FILES) }
+                    throw InterruptedIOException("torrent open interrupted")
+                }
+            }
+        } finally {
+            opening = null
+        }
+        val info = handle.torrentFile() ?: throw TorrentUnavailableException("Torrent metadata unreadable")
         val fileIdx = chooseFile(info, spec.fileIdx)
         Log.i(
             TAG,
@@ -173,9 +253,7 @@ object TorrentEngine {
                 "piece ${info.pieceLength() / 1024} KB, playing #$fileIdx ${info.files().filePath(fileIdx)} " +
                 "(${info.files().fileSize(fileIdx) shr 20} MB)",
         )
-        val priorities = Array(info.numFiles()) { if (it == fileIdx) Priority.DEFAULT else Priority.IGNORE }
-        sm.download(info, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
-        val handle = waitForHandle(sm, info.infoHash()) ?: throw TorrentUnavailableException("Torrent could not be added")
+        handle.prioritizeFiles(Array(info.numFiles()) { if (it == fileIdx) Priority.DEFAULT else Priority.IGNORE })
         return Active(spec.infoHash, handle, info, fileIdx, dir)
     }
 
@@ -353,6 +431,15 @@ object TorrentEngine {
         }
 
         fun status() = runCatching { handle.status() }.getOrNull()
+
+        /** How much of the stretch just ahead of the playback position is already here. */
+        fun bufferedPercent(): Int {
+            val from = pieceAt(lastReadPos)
+            val to = minOf(lastPiece, from + urgentPieces - 1)
+            if (to < from) return 100
+            val have = (from..to).count { handle.havePiece(it) }
+            return have * 100 / (to - from + 1)
+        }
 
         fun discard() = close(session)
 

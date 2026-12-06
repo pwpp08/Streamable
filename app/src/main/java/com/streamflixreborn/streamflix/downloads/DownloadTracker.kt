@@ -47,6 +47,8 @@ object DownloadTracker {
         val startTimeMs: Long = 0L,
         val waitingForWifi: Boolean = false,
         val message: String? = null,
+        /** A torrent's live line: speed, peers, time left. */
+        val live: String? = null,
     ) {
         /** True when no Media3 download exists yet (resolution running or failed). */
         val isPendingOnly: Boolean get() = status == Status.RESOLVING || (status == Status.FAILED && contentLength == PENDING_MARKER)

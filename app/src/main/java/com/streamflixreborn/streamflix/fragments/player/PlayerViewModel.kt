@@ -7,14 +7,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamflixreborn.streamflix.StreamFlixApp
 import com.streamflixreborn.streamflix.downloads.OfflineMediaProvider
+import com.streamflixreborn.streamflix.fragments.player.engine.StartTimeline
 import com.streamflixreborn.streamflix.fragments.player.engine.NextEpisodePrefetch
 import com.streamflixreborn.streamflix.fragments.player.engine.QualityMemory
 import com.streamflixreborn.streamflix.fragments.player.engine.AudioGate
 import com.streamflixreborn.streamflix.fragments.player.engine.ServerRanker
 import com.streamflixreborn.streamflix.fragments.player.engine.SourceProbe
+import com.streamflixreborn.streamflix.R
 import com.streamflixreborn.streamflix.torrent.TorrentEngine
 import com.streamflixreborn.streamflix.torrent.TorrentSpec
 import com.streamflixreborn.streamflix.fragments.player.engine.StickyServers
+import com.streamflixreborn.streamflix.fragments.player.engine.LastStreams
 import com.streamflixreborn.streamflix.models.Video
 import com.streamflixreborn.streamflix.utils.EpisodeManager
 import com.streamflixreborn.streamflix.utils.LanguageMatcher
@@ -23,6 +26,7 @@ import com.streamflixreborn.streamflix.utils.SubtitleTitleMatch
 import com.streamflixreborn.streamflix.utils.SubDL
 import com.streamflixreborn.streamflix.utils.UserPreferences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -101,13 +105,73 @@ class PlayerViewModel(
     private val stickyKey: String?
         get() = StickyServers.key(UserPreferences.currentProvider, videoType)
 
+    private val lastStreamKey: String?
+        get() = LastStreams.key(UserPreferences.currentProvider, videoType)
+
+    /** The saved stream a resume started on, and the addons' answer to fall back on if it fails. */
+    @Volatile private var resumedId: String? = null
+    @Volatile private var resumedByHand = false
+    @Volatile private var resumeFallback: kotlinx.coroutines.Deferred<List<Video.Server>>? = null
+    @Volatile private var lateListed: List<Video.Server> = emptyList()
+
+    /**
+     * The saved stream did not work: wait for the addons and play the same stream by name (a fresh
+     * link), else the top of the list. False when [failed] was not a resumed saved stream.
+     */
+    private suspend fun fallBackFromSaved(failed: Video.Server): Boolean {
+        if (failed.id != resumedId) return false
+        val job = resumeFallback ?: return false
+        resumedId = null
+        resumeFallback = null
+        LastStreams.forget(StreamFlixApp.instance, lastStreamKey)
+        failedIds += failed.id
+        resolved.remove(failed.id)
+        StartTimeline.mark("saved stream ${failed.name} failed; asking the addons")
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
+        _state.emit(State.LoadingVideo(failed))
+        val listed = runCatching { job.await() }.getOrDefault(emptyList())
+        servers = (servers + listed).distinctBy { it.id }
+        val key = com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(failed.name)
+        val next = listed.firstOrNull { it.id != failed.id && com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it.name) == key }
+            ?: listed.firstOrNull { it.id != failed.id }
+            ?: return false
+        ranked = (ranked + next).distinctBy { it.id }
+        manualServerId = next.id
+        playChosen(next)
+        return true
+    }
+
     /** Set while a completed download is playing (see [loadSources]). */
     @Volatile
     private var offlineServer: Video.Server? = null
 
     init {
+        StartTimeline.begin(
+            when (val t = videoType) {
+                is Video.Type.Movie -> "${t.title} (movie)"
+                is Video.Type.Episode -> "${t.tvShow.title} S${t.season.number}E${t.number}"
+            },
+        )
         loadSources()
         getSubtitles(videoType)
+    }
+
+    /** Subtitles from Stremio subtitle addons, asked for as soon as the player opens so they are ready at the first frame. */
+    private val addonSubtitles by lazy {
+        viewModelScope.async(Dispatchers.IO) {
+            runCatching { com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetch(videoType) }.getOrDefault(emptyList())
+        }
+    }
+
+    init {
+        addonSubtitles.start()
+    }
+
+    private suspend fun withAddonSubtitles(video: Video): Video {
+        val extra = kotlinx.coroutines.withTimeoutOrNull(3_500L) { addonSubtitles.await() }.orEmpty()
+        if (extra.isEmpty()) return video
+        val known = video.subtitles.map { it.file }.toSet()
+        return video.copy(subtitles = video.subtitles + extra.filter { it.file !in known })
     }
 
     /**
@@ -180,25 +244,224 @@ class PlayerViewModel(
         }
     }
 
+    @Volatile
+    private var listedGroups: Map<String, String> = emptyMap()
+
+    /** What the player is waiting for, shown under its spinner. */
+    @Volatile
+    var loadingStep: String? = null
+        private set
+
+    /** Web streams of 1080p or more in the current list: what starts quickly and looks right. */
+    @Volatile
+    private var listedGood: Set<String> = emptySet()
+
+    /** The provider's own servers (720p at best): kept after the addon streams, also the ones that come late. */
+    @Volatile
+    private var baseIds: Set<String> = emptySet()
+
+    /** Done once the addons that answered after the list was used have been added to it. */
+    @Volatile
+    private var slowerAddons: Job? = null
+
+    private fun arranged(list: List<Video.Server>): List<Video.Server> =
+        list.distinctBy { it.id }.sortedBy { if (it.id in baseIds) 1 else 0 }
+
+    /** The offers, through the saved filters, the tidy-up and the sort, as options. */
+    private fun ordered(
+        offers: List<com.streamflixreborn.streamflix.torrent.StremioAddons.Offer>,
+        torrents: Boolean,
+        filter: com.streamflixreborn.streamflix.torrent.StreamFilter,
+        type: Video.Type,
+    ): List<com.streamflixreborn.streamflix.torrent.StreamOption> {
+        val catalog = com.streamflixreborn.streamflix.torrent.StreamCatalog
+        val tidy = catalog.tidy(
+            catalog.filter(catalog.build(offers, torrents), filter),
+            UserPreferences.spokenLanguages,
+            keepAllLanguages = filter.languages.isNotEmpty(),
+        )
+        val sorted = catalog.sort(tidy, filter.sort)
+        // The next episode continues on the stream group the previous one played (Stremio's bingeGroup).
+        val group = (type as? Video.Type.Episode)?.let { bingeGroups[it.tvShow.id] }
+        return if (group.isNullOrEmpty()) sorted else sorted.sortedBy { if (it.group == group) 0 else 1 }
+    }
+
+    /**
+     * The picture size streams are picked for: Settings > Playback > Max resolution, or with "Auto" the
+     * screen's (1080p on phones and the projector, 4K on a 4K TV).
+     */
+    private val target: Int by lazy {
+        runCatching { com.streamflixreborn.streamflix.fragments.player.engine.TrackPreferences.streamTarget(StreamFlixApp.instance) }
+            .getOrDefault(1080)
+    }
+
+    /** A web stream the app may start on its own: from the minimum quality up to [target]. */
+    private fun isGood(o: com.streamflixreborn.streamflix.torrent.StreamOption): Boolean {
+        val low = UserPreferences.minQualityHeight.coerceAtMost(target).coerceAtLeast(1)
+        return !o.torrent && o.resolution in low..target
+    }
+
+    /** Heights of the listed streams, so the best one up to [target] starts first. */
+    @Volatile
+    private var listedHeights: Map<String, Int> = emptyMap()
+
+    private fun bestFirst(list: List<Video.Server>): List<Video.Server> =
+        list.sortedByDescending { listedHeights[it.id] ?: 0 }
+
+    /**
+     * The viewer's stream list for this title, through the saved filters and sort. Not every addon is
+     * waited for: once one has a good web stream (1080p or more), the others get [FIRST_GOOD_GRACE_MS]
+     * more and the list is used; what arrives after that is added to the picker while playing.
+     */
+    private suspend fun streamList(type: Video.Type): List<Video.Server> {
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        val torrents = UserPreferences.torrentEnabled
+        if (addons.configured().isEmpty() && !torrents) return emptyList()
+        StartTimeline.mark("asking the addons for streams")
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
+        val filter = com.streamflixreborn.streamflix.torrent.StreamFilter.fromJson(UserPreferences.streamFilter)
+        val collected = java.util.concurrent.CopyOnWriteArrayList<com.streamflixreborn.streamflix.torrent.StremioAddons.Offer>()
+        val good = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val best = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val everyone = viewModelScope.async(Dispatchers.IO) {
+            runCatching {
+                addons.offers(type, includeTorrentio = torrents, patienceMs = STREAM_LIST_PATIENCE_MS) { offer ->
+                    collected += offer
+                    val usable = ordered(listOf(offer), torrents, filter, type).filter(::isGood)
+                    if (usable.isNotEmpty()) good.complete(Unit)
+                    if (usable.any { it.resolution == target }) best.complete(Unit)
+                }
+            }
+        }
+        withTimeoutOrNull(STREAM_LIST_PATIENCE_MS) {
+            kotlinx.coroutines.selects.select<Unit> {
+                everyone.onAwait { }
+                good.onAwait { }
+            }
+        }
+        if (best.isCompleted) {
+            StartTimeline.mark("a web stream at ${target}p is in; starting without waiting for the slower addons")
+        } else if (!everyone.isCompleted && good.isCompleted) {
+            StartTimeline.mark("a good web stream is in; up to ${FIRST_GOOD_GRACE_MS} ms more for one at ${target}p")
+            withTimeoutOrNull(FIRST_GOOD_GRACE_MS) {
+                kotlinx.coroutines.selects.select<Unit> {
+                    everyone.onAwait { }
+                    best.onAwait { }
+                }
+            }
+        }
+        val list = ordered(collected.toList(), torrents, filter, type)
+        listedGroups = list.associate { it.server.id to it.group }
+        listedGood = list.filter(::isGood).map { it.id }.toSet()
+        listedHeights = list.associate { it.id to it.resolution }
+        StartTimeline.mark("stream list: ${list.size} after filters and tidy-up (${collected.joinToString { "${it.addon} ${it.streams.size}" }})")
+        if (!everyone.isCompleted) {
+            slowerAddons = viewModelScope.launch(Dispatchers.IO) {
+                everyone.await()
+                val full = ordered(collected.toList(), torrents, filter, type)
+                listedGroups = listedGroups + full.associate { it.server.id to it.group }
+                listedGood = listedGood + full.filter(::isGood).map { it.id }
+                listedHeights = listedHeights + full.associate { it.id to it.resolution }
+                addLate(full.map { it.server }, "slower addons answered")
+            }
+        }
+        return list.map { it.server }
+    }
+
+    /** Streams that arrived after the list was used: kept for "Try next" and shown in the picker. */
+    private fun addLate(extra: List<Video.Server>, why: String, fromProvider: Boolean = false) {
+        if (fromProvider) baseIds = baseIds + extra.map { it.id }
+        val fresh = extra.filter { s -> servers.none { it.id == s.id } && lateListed.none { it.id == s.id } }
+        if (fresh.isEmpty()) return
+        lateListed = (lateListed + fresh).distinctBy { it.id }
+        StartTimeline.addon("$why: ${fresh.size} more streams")
+        if (servers.isNotEmpty()) {
+            // Late addon streams go before the provider's servers, so "next" reaches them first.
+            servers = arranged(servers + fresh)
+            viewModelScope.launch { _state.emit(State.ServersAdded(servers)) }
+        }
+    }
+
+    /**
+     * True while the playing stream was picked by the app (top of the list, saved, or the next one after
+     * a failure) rather than by hand: when it fails, the next stream of the list is started on its own.
+     */
+    @Volatile
+    private var autoChain = false
+
     private fun getServers(videoType: Video.Type, id: String) = viewModelScope.launch(Dispatchers.IO) {
         Log.d(TAG, "Loading servers for id: $id")
         _state.emit(State.LoadingServers)
         try {
             val provider = UserPreferences.currentProvider!!
+            // The addons are asked at the same time as the provider, not after it.
+            val listedJob = viewModelScope.async(Dispatchers.IO) { streamList(videoType) }
             val prefetched = NextEpisodePrefetch.take(id, provider.name)
-            val base = prefetched?.servers ?: runCatching { provider.getServers(id, videoType) }.getOrDefault(emptyList())
-            // A torrent picked on the torrents page plays first, whatever the provider offers.
-            val chosen = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
+            val baseJob = viewModelScope.async(Dispatchers.IO) {
+                prefetched?.servers ?: runCatching { provider.getServers(id, videoType) }.getOrDefault(emptyList())
+            }
+            // Stremio-style: a stream picked by hand plays; otherwise the top of the viewer's filtered stream
+            // list does. Nothing is raced or switched behind the viewer's back. The rest of the list, in the
+            // same order, is what "Try next stream" walks through.
+            val picked = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(id)
+            // Resuming: the exact stream that played last time starts at once; the addons are only
+            // waited for if it no longer works.
+            // A provider server (VixSrc, 720p) the app only fell back to is not resumed: the addons are asked
+            // again. One picked by hand, an addon stream or a torrent starts straight away.
+            val savedEntry = if (picked == null) LastStreams.saved(StreamFlixApp.instance, lastStreamKey) else null
+            val saved = savedEntry?.takeIf { it.byHand || it.server.id.startsWith("addon:") || it.server.id.startsWith("torrent:") }?.server
+            resumedByHand = savedEntry?.byHand == true && saved != null
+            if (saved != null) {
+                StartTimeline.mark("resuming on the saved stream ${saved.name}")
+                autoChain = true
+                val base = withTimeoutOrNull(BASE_GRACE_MS) { baseJob.await() }
+                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered", fromProvider = true) } }
+                baseIds = baseIds + base.map { it.id }
+                chosenTorrentId = saved.id
+                chosenTorrentName = saved.name
+                resumedId = saved.id
+                resumeFallback = listedJob
+                viewModelScope.launch(Dispatchers.IO) {
+                    val listedLate = runCatching { listedJob.await() }.getOrDefault(emptyList())
+                    addLate(listedLate, "addons answered")
+                }
+                val servers = listOf(saved) + base.filterNot { it.id == saved.id }
+                _state.emit(State.SuccessLoadingServers(servers))
+                return@launch
+            }
+            val listed = listedJob.await()
+            // With a good web stream to start on, the provider's own list (720p at best) is not waited for.
+            val base = if (listedGood.isNotEmpty() && picked == null) {
+                withTimeoutOrNull(BASE_GRACE_MS) { baseJob.await() }
+                    ?: emptyList<Video.Server>().also { viewModelScope.launch(Dispatchers.IO) { addLate(baseJob.await(), "provider answered", fromProvider = true) } }
+            } else baseJob.await()
+            baseIds = baseIds + base.map { it.id }
+            // Resuming: the stream that played this title last time, matched by name (web links change).
+            val last = StickyServers.get(StreamFlixApp.instance, stickyKey)
+            val lastKey = last?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it) }
+            val previous = last?.let { name ->
+                (listed + base).firstOrNull { it.name == name }
+                    ?: (listed + base).firstOrNull { com.streamflixreborn.streamflix.torrent.StremioAddons.sameStream(it.name) == lastKey }
+            }
+            // Not picked by hand: the first good web stream starts (quick, 1080p or more). The title's last
+            // server is kept when it is one of those, or when there is no good web stream at all.
+            val firstGood = bestFirst(listed.filter { it.id in listedGood }).firstOrNull()
+            val previousOk = previous?.takeIf { p -> p.id in listedGood || firstGood == null }
+            val chosen = picked ?: previousOk ?: firstGood ?: listed.firstOrNull()
+            autoChain = picked == null
             chosenTorrentId = chosen?.id
             chosenTorrentName = chosen?.name
-            val servers = if (chosen != null) listOf(chosen) + base.filterNot { it.id == chosen.id } else base
+            val ordered = (listOfNotNull(chosen) + listed).distinctBy { it.id }
+            val servers = ordered + base.filterNot { b -> ordered.any { it.id == b.id } }
             if (servers.isEmpty()) throw Exception("No servers found")
             prefetched?.resolved?.forEach { (serverId, video) -> resolved[serverId] = Resolved(video, prefetched.createdAt) }
 
             Log.i(TAG, "[SERVERS LIST] -> Provider: ${provider.name}, prefetched=${prefetched != null}")
             Log.i(TAG, "[SERVERS LIST] -> Found ${servers.size} servers: ${servers.joinToString { it.name }}")
+            StartTimeline.mark("servers listed: ${servers.size}${if (prefetched != null) " (prepared ahead: ${prefetched.resolved.size} already resolved)" else ""}")
             _state.emit(State.SuccessLoadingServers(servers))
         } catch (e: Exception) {
+            StartTimeline.finish("no servers: ${e.message}")
             Log.e(TAG, "Loading servers failed: ", e)
             _state.emit(State.FailedLoadingServers(e))
         }
@@ -210,7 +473,10 @@ class PlayerViewModel(
      */
     fun startPlayback(servers: List<Video.Server>, preferredServerName: String?) {
         if (servers.isEmpty()) return
-        this.servers = servers
+        val merged = arranged(servers + lateListed)
+        this.servers = merged
+        // Streams that came in before playback started still have to reach the picker.
+        if (merged.size > servers.size) viewModelScope.launch { _state.emit(State.ServersAdded(merged)) }
         val sticky = StickyServers.get(StreamFlixApp.instance, stickyKey)
         stickyName = sticky
         ranked = ServerRanker.rank(servers, preferredName = chosenTorrentName ?: preferredServerName, stickyName = sticky)
@@ -223,6 +489,12 @@ class PlayerViewModel(
         chosenTorrentName = null
         Log.d(TAG, "ranked servers (preferred=$preferredServerName, sticky=$sticky): ${ranked.joinToString { it.name }}")
         rankPreference = rankedFor
+        val pinned = manualServerId?.let { pin -> servers.firstOrNull { it.id == pin } }
+        if (pinned != null) {
+            // Exactly the chosen stream, nothing raced next to it.
+            launchPlayback { playChosen(pinned) }
+            return
+        }
         watchForLateAddons()
 
         val results = Channel<Pair<Int, Video?>>(Channel.UNLIMITED)
@@ -271,7 +543,8 @@ class PlayerViewModel(
     }
 
     /** Manual server choice from the player settings. */
-    fun getVideo(server: Video.Server) {
+    fun getVideo(server: Video.Server, auto: Boolean = false) {
+        autoChain = auto
         if (ranked.isEmpty()) {
             servers = listOf(server)
             ranked = servers
@@ -287,20 +560,87 @@ class PlayerViewModel(
      * playing and the user is told; moving on to another server they didn't pick would be confusing.
      */
     private suspend fun playChosen(server: Video.Server) {
+        lastChosenId = server.id
+        loadingStep = StreamFlixApp.instance.getString(R.string.player_step_starting, server.name)
         val cached = cachedVideo(server)
         if (cached == null) _state.emit(State.LoadingVideo(server))
-        val video = cached ?: resolve(server)
+        // Chosen by the viewer: played whatever its audio languages are (no language gate here).
+        val video = cached ?: resolveRaw(server)?.also { resolved[server.id] = Resolved(it) }
         if (video != null) {
             emitSuccess(video, server, failover = false)
             return
         }
+        if (activeServerId == null && fallBackFromSaved(server)) return
         failedIds += server.id
         if (activeServerId != null) {
             _state.emit(State.ChoiceUnavailable(server))
             return
         }
-        playWithFailover(null, failover = true)
+        if (autoChain) {
+            StartTimeline.mark("${server.name} could not be opened; trying the next stream")
+            advance(server)
+            return
+        }
+        // Picked by hand: nothing else is started on its own; the viewer is told and can try the next stream.
+        StartTimeline.finish("${server.name} could not be opened: ${lastError?.message ?: "no answer"}")
+        _state.emit(State.ManualServerFailed(server))
     }
+
+    /** The app's own choice failed: the next stream of the list that has not failed starts, on its own. */
+    private fun advance(after: Video.Server) {
+        val next = nextAuto(after)
+        val pending = slowerAddons
+        if ((next == null || next.id !in listedGood) && pending != null && pending.isActive) {
+            // No 1080p web stream left, but some addons are still answering: wait for them a little
+            // rather than dropping to the provider's 720p.
+            StartTimeline.mark("no good stream left; waiting up to ${SLOWER_WAIT_MS} ms for the slower addons")
+            viewModelScope.launch(Dispatchers.IO) {
+                withTimeoutOrNull(SLOWER_WAIT_MS) { pending.join() }
+                if (autoChain) advanceTo(after, nextAuto(after))
+            }
+            return
+        }
+        advanceTo(after, next)
+    }
+
+    /**
+     * The stream the app moves to on its own: a good web stream (1080p or more) before anything else,
+     * preferably from an addon none of whose streams has failed yet (one dead host link means its twin
+     * is often dead too), then the rest in list order, the provider's servers last.
+     */
+    private fun nextAuto(after: Video.Server, skip: (Video.Server) -> Boolean = { false }): Video.Server? {
+        servers = arranged(servers + lateListed)
+        val pool = servers.filter { it.id !in failedIds && it.id != after.id && !skip(it) }
+        fun addonOf(s: Video.Server) = s.name.substringBefore(' ')
+        val failedAddons = servers.filter { it.id in failedIds || it.id == after.id }.map(::addonOf).toSet()
+        val good = bestFirst(pool.filter { it.id in listedGood })
+        return good.firstOrNull { addonOf(it) !in failedAddons } ?: good.firstOrNull() ?: pool.firstOrNull()
+    }
+
+    private fun advanceTo(after: Video.Server, next: Video.Server?) {
+        if (next == null) {
+            StartTimeline.finish("no stream left to try")
+            viewModelScope.launch { _state.emit(State.ManualServerFailed(after)) }
+            return
+        }
+        ranked = (ranked + next).distinctBy { it.id }
+        getVideo(next, auto = true)
+    }
+
+    /** The next stream of the list after [after] (or the current one) that has not failed yet. */
+    fun tryNext(after: Video.Server?) {
+        servers = (servers + lateListed).distinctBy { it.id }
+        val fromId = after?.id ?: lastChosenId ?: currentServerId
+        val start = servers.indexOfFirst { it.id == fromId }
+        val next = servers.drop(start + 1).firstOrNull { it.id !in failedIds } ?: run {
+            viewModelScope.launch { _state.emit(State.FailedLoadingVideo(Exception("No more streams"), after ?: servers.last())) }
+            return
+        }
+        getVideo(next)
+    }
+
+    @Volatile
+    private var lastChosenId: String? = null
 
     /** Whether [server] was picked by hand and so must not be switched away from automatically. */
     fun isPinned(server: Video.Server): Boolean = server.id == manualServerId
@@ -324,7 +664,10 @@ class PlayerViewModel(
             return
         }
         val failed = server ?: ranked.firstOrNull { it.id == failedId }
-        if (failed != null && com.streamflixreborn.streamflix.torrent.StremioAddons.isAddonServer(failed) && retriedAddon.add(failed.id)) {
+        // A link the app just got that fails before ever playing is dead, not expired: asking every addon
+        // again would only hold up the next stream.
+        val neverPlayed = autoChain && activeServerId == null && failed?.id != resumedId
+        if (failed != null && !neverPlayed && com.streamflixreborn.streamflix.torrent.StremioAddons.isAddonServer(failed) && retriedAddon.add(failed.id)) {
             // Addon links expire: ask the addon again and carry on from the same spot with a new link.
             val old = resolved[failedId]?.video ?: com.streamflixreborn.streamflix.torrent.StremioAddons.videoFor(failed)
             viewModelScope.launch {
@@ -355,7 +698,19 @@ class PlayerViewModel(
         if (failedId == manualServerId) {
             // Picked by hand: stay on it and let the viewer decide what to try next.
             val chosen = server ?: ranked.firstOrNull { it.id == failedId } ?: return
+            if (chosen.id == resumedId) {
+                launchPlayback { if (!fallBackFromSaved(chosen)) _state.emit(State.ManualServerFailed(chosen)) }
+                return
+            }
+            if (autoChain) {
+                failedIds += chosen.id
+                resolved.remove(chosen.id)
+                StartTimeline.mark("${chosen.name} failed in the player; trying the next stream")
+                advance(chosen)
+                return
+            }
             Log.w(TAG, "${chosen.name} failed, but it was picked by hand; not switching")
+            StartTimeline.finish("${chosen.name} failed in the player")
             viewModelScope.launch { _state.emit(State.ManualServerFailed(chosen)) }
             return
         }
@@ -365,14 +720,62 @@ class PlayerViewModel(
         launchPlayback { playWithFailover(null, failover = true) }
     }
 
+    /** Stream keys (by [StremioAddons.sameStream]) that played a short notice instead of this title. */
+    private val noticeKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * [server] played a short "no proper streams" notice instead of the video. Not a choice to keep:
+     * it is crossed off (with its other copies), forgotten for resuming, and the next stream plays,
+     * even when it was the top of the list or the saved one.
+     */
+    fun onNoticeVideo(server: Video.Server, durationMs: Long) {
+        if (server.id != currentServerId) return
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        StartTimeline.mark("${server.name} played a ${durationMs / 1000} s notice, not the video; trying the next stream")
+        Log.w(TAG, "${server.name}: ${durationMs / 1000} s notice instead of the video")
+        failedIds += server.id
+        resolved.remove(server.id)
+        noticeKeys += addons.sameStream(server.name)
+        if (LastStreams.get(StreamFlixApp.instance, lastStreamKey)?.id == server.id || resumedId == server.id) {
+            LastStreams.forget(StreamFlixApp.instance, lastStreamKey)
+        }
+        val pending = resumeFallback.takeIf { resumedId == server.id }
+        resumedId = null
+        resumeFallback = null
+        manualServerId = null
+        currentServerId = null
+        viewModelScope.launch(Dispatchers.IO) {
+            if (pending != null) {
+                loadingStep = StreamFlixApp.instance.getString(R.string.player_step_asking)
+                lateListed = runCatching { pending.await() }.getOrDefault(emptyList())
+            }
+            val next = nextAuto(server) { addons.sameStream(it.name) in noticeKeys }
+            if (next == null) {
+                StartTimeline.finish("no stream left after the notice")
+                _state.emit(State.FailedLoadingVideo(Exception("No more streams"), server))
+                return@launch
+            }
+            ranked = (ranked + next).distinctBy { it.id }
+            getVideo(next, auto = true)
+        }
+    }
+
     /** [server] is playing fine; remember it for this title. */
     fun onPlaybackStarted(server: Video.Server) {
         if (firstPlayAt == 0L) firstPlayAt = SystemClock.elapsedRealtime()
+        StartTimeline.finish("first picture on ${server.name}")
         activeServerId = server.id
+        (videoType as? Video.Type.Episode)?.let { ep ->
+            listedGroups[server.id]?.takeIf { it.isNotEmpty() }?.let { bingeGroups[ep.tvShow.id] = it }
+        }
         resolved[server.id]?.video?.let { activeVideo = it }
         if (server.id == offlineServer?.id) return
         // Torrents too: whatever played this title last is what it starts with next time.
         StickyServers.put(StreamFlixApp.instance, stickyKey, server.name)
+        // And the exact stream, so resuming does not have to ask the addons again.
+        val playing = resolved[server.id]?.video ?: server.video
+        val byHand = !autoChain || (server.id == resumedId && resumedByHand)
+        LastStreams.put(StreamFlixApp.instance, lastStreamKey, server, playing, byHand)
     }
 
     /**
@@ -397,6 +800,15 @@ class PlayerViewModel(
     fun prefetchNextEpisode(episode: Video.Type.Episode, preferredServerName: String?) {
         val provider = UserPreferences.currentProvider ?: return
         if (prefetchJob?.isActive == true || NextEpisodePrefetch.isPrepared(episode.id, provider.name)) return
+        // The addons too (PenguPlay can take 10 s to answer): the answer is kept, so the next
+        // episode's stream list is there at once instead of being waited for.
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        if (addons.configured().isNotEmpty() || UserPreferences.torrentEnabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { addons.offers(episode, includeTorrentio = UserPreferences.torrentEnabled, patienceMs = NEXT_ADDONS_PATIENCE_MS) }
+                    .onSuccess { offers -> Log.d(TAG, "next episode: addons answered (${offers.joinToString { "${it.addon} ${it.streams.size}" }})") }
+            }
+        }
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             val servers = try {
                 provider.getServers(episode.id, episode)
@@ -477,7 +889,9 @@ class PlayerViewModel(
                 // The remembered server needs no comparison: it is what the viewer settled on.
                 // Cinejoy Sirius starts straight away too: a quick test often can't reach it in time, and
                 // losing the test used to start a weaker server and switch to Sirius seconds later.
-                val trusted = order[best].name.equals(stickyName, ignoreCase = true) || ServerRanker.siriusTier(order[best], null) < 2
+                // A server already seen playing full HD is trusted too: the quality upgrade still corrects it later.
+                val trusted = order[best].name.equals(stickyName, ignoreCase = true) || ServerRanker.siriusTier(order[best], null) < 2 ||
+                    (QualityMemory.height(order[best].name) ?: 0) >= FULL_HD
                 val enough = videos.indices.count { videos[it] != null && !ServerRanker.isTorrentServer(order[it].name) } >= MIN_TO_COMPARE ||
                     !webPending || trusted
                 if ((higherRankedDone && enough) || now >= graceDeadline) {
@@ -576,7 +990,8 @@ class PlayerViewModel(
         currentServerId = server.id
         QualityMemory.currentServer = server.name
         Log.d(TAG, "playing ${server.name} (failover=$failover)")
-        _state.emit(State.SuccessLoadingVideo(prepareVideo(video), server, failover))
+        StartTimeline.mark("starting on ${server.name}${if (failover) " (failover)" else ""}")
+        _state.emit(State.SuccessLoadingVideo(prepareVideo(withAddonSubtitles(video)), server, failover))
         startQualityUpgrade(video, server)
     }
 
@@ -680,6 +1095,7 @@ class PlayerViewModel(
             }
             if (video.source.isEmpty()) throw Exception("No source found")
             Log.d(TAG, "resolved ${server.name} in ${SystemClock.elapsedRealtime() - started} ms")
+            StartTimeline.mark("resolved ${server.name} (${SystemClock.elapsedRealtime() - started} ms)")
             video
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "resolving ${server.name} timed out")
@@ -866,11 +1282,20 @@ class PlayerViewModel(
     }
 
     companion object {
+        /** Show id to the bingeGroup its last episode played on. */
+        private val bingeGroups = ConcurrentHashMap<String, String>()
+
         private const val TAG = "PlayerViewModel"
         private const val MAX_PARALLEL_RESOLUTIONS = 4
         private const val RESOLVE_TIMEOUT_MS = 12_000L
         /** After the first server resolves, wait this long for better-ranked ones. */
-        private const val PICK_GRACE_MS = 2_000L
+        /** How long the player waits for the addons before choosing from the streams that did answer. */
+        private const val STREAM_LIST_PATIENCE_MS = 45_000L
+        private const val NEXT_ADDONS_PATIENCE_MS = 60_000L
+        private const val FIRST_GOOD_GRACE_MS = 1_500L
+        private const val BASE_GRACE_MS = 300L
+        private const val SLOWER_WAIT_MS = 10_000L
+        private const val PICK_GRACE_MS = 700L
         private const val LATE_SWITCH_WINDOW_MS = 75_000L
         private const val MIN_TO_COMPARE = 3
         /** Started server + backups resolved ahead of time. */
@@ -888,7 +1313,7 @@ class PlayerViewModel(
         private const val DECODE_WAIT_MS = 15_000L
         /** Resolved servers whose speed is sampled before choosing the one to play. */
         private const val PROBE_CANDIDATES = 4
-        private const val MEASURE_MAX_MS = 3_500L
+        private const val MEASURE_MAX_MS = 2_000L
         private const val MEASURE_GRACE_MS = 600L
     }
 }

@@ -202,6 +202,7 @@ class PlayerMobileFragment : Fragment() {
     /** Subtitle/audio/speed/sideloaded subtitles of the stream being replaced (see PlaybackSnapshot). */
     private var pendingSnapshot: PlaybackSnapshot? = null
     private var stickyReportedServerId: String? = null
+    private var noticeReportedServerId: String? = null
     private lateinit var progressHandler: android.os.Handler
     private lateinit var progressRunnable: Runnable
     /** Checks the intro/recap window more often than the 1 s progress tick, so the pill is on time. */
@@ -328,6 +329,14 @@ class PlayerMobileFragment : Fragment() {
         setupNextUi()
         initializePlayer(false)
         initializeVideo()
+        com.streamflixreborn.streamflix.fragments.player.engine.LoadingStatus.run(
+            owner = viewLifecycleOwner,
+            context = requireContext(),
+            model = { _binding?.nextUi?.model },
+            player = { if (::player.isInitialized) player else null },
+            video = { currentVideo },
+            step = { viewModel.loadingStep },
+        )
         viewLifecycleOwner.lifecycleScope.launch {
             viewModel.lowQuality.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).collect { (wanted, playing) ->
                 showPlayerMessage(getString(R.string.player_no_full_hd, wanted, playing))
@@ -421,7 +430,12 @@ class PlayerMobileFragment : Fragment() {
                     }
 
                     is PlayerViewModel.State.ManualServerFailed -> {
-                        showPlayerMessage(getString(R.string.player_manual_server_failed, state.server.name))
+                        // Stremio-style: nothing else starts on its own; the viewer decides.
+                        val failed = state.server
+                        com.google.android.material.snackbar.Snackbar
+                            .make(binding.root, getString(R.string.player_stream_failed, failed.name), com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE)
+                            .setAction(R.string.player_try_next) { viewModel.tryNext(failed) }
+                            .show()
                     }
 
                     is PlayerViewModel.State.ChoiceUnavailable -> {
@@ -628,7 +642,15 @@ class PlayerMobileFragment : Fragment() {
 
     /** The NextPlayer controls, wired to this fragment. */
     private fun setupNextUi() {
-        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = false)
+        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = false).also { ui ->
+            ui.sideloadedLabel = {
+                if (sideloadedSubtitles.isActive) sideloadedSubtitles.label ?: getString(R.string.player_subtitle_loaded) else null
+            }
+            ui.onSubtitlesOff = {
+                sideloadedSubtitles.clear()
+                autoSubtitleFetch.stop()
+            }
+        }
         binding.nextUi.callbacks = object : NextUiCallbacks() {
             override fun onBack() {
                 findNavController().navigateUp()
@@ -1124,6 +1146,15 @@ class PlayerMobileFragment : Fragment() {
             if (playbackState == Player.STATE_READY) {
                 binding.nextUi.model.isLoading = false
                 val server = currentServer ?: return
+                if (com.streamflixreborn.streamflix.fragments.player.engine.NoticeVideo.isNotice(player.duration)) {
+                    // A short "no streams" notice instead of the video: move on to the next stream.
+                    if (noticeReportedServerId != server.id) {
+                        noticeReportedServerId = server.id
+                        player.pause()
+                        viewModel.onNoticeVideo(server, player.duration)
+                    }
+                    return
+                }
                 if (stickyReportedServerId != server.id) {
                     stickyReportedServerId = server.id
                     viewModel.onPlaybackStarted(server)
@@ -1135,7 +1166,11 @@ class PlayerMobileFragment : Fragment() {
             reportSilentAudio(tracks)
             autoSubtitles?.onTracksChanged(tracks)
             if (::player.isInitialized) subtitleRecall.onTracksChanged(player, tracks)
-            autoSubtitleFetch.onTracks(tracks)
+            autoSubtitleFetch.onTracks(
+                tracks,
+                textOff = ::player.isInitialized && !sideloadedSubtitles.isActive &&
+                    C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes,
+            )
             maybeFetchAutoSubtitle()
         }
 

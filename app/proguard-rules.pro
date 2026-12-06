@@ -194,3 +194,6 @@
 -keep class org.libtorrent4j.** { *; }
 -keep interface org.libtorrent4j.** { *; }
 -dontwarn org.libtorrent4j.**
+
+# librqbit download engine: JNI looks the bridge up by name.
+-keep class com.streamflixreborn.streamflix.downloads.torrent.RqbitNative { native <methods>; }

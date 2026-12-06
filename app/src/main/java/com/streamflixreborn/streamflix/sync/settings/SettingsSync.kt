@@ -100,6 +100,7 @@ object SettingsSync {
         Entry("show_all_track_languages", { UserPreferences.showAllTrackLanguages.toString() },
             { UserPreferences.showAllTrackLanguages = it.toBoolean() }),
         Entry("stremio_addons", { UserPreferences.stremioAddons }, { UserPreferences.stremioAddons = it }),
+        Entry("subtitle_addons", { UserPreferences.subtitleAddons }, { UserPreferences.subtitleAddons = it }),
         Entry("torrent_enabled", { UserPreferences.torrentEnabled.toString() }, { UserPreferences.torrentEnabled = it.toBoolean() }),
         Entry("hide_obscure_titles", { UserPreferences.hideObscureTitles.toString() }, { UserPreferences.hideObscureTitles = it.toBoolean() }),
         // Queue reactions and titles marked seen (per provider, inside one document).

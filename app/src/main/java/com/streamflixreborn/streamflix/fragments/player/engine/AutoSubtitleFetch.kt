@@ -22,9 +22,27 @@ class AutoSubtitleFetch {
         results = subtitles
     }
 
-    fun onTracks(tracks: Tracks) {
+    /**
+     * [textOff]: the viewer switched subtitles off. Then nothing is fetched behind their back: before,
+     * picking "Off" after an addon subtitle made a different subtitle appear.
+     */
+    fun onTracks(tracks: Tracks, textOff: Boolean = false) {
         tracksKnown = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO }
-        hasShownText = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+        // An addon subtitle (Stremio OpenSubtitles) is matched by title only and often out of sync;
+        // the OpenSubtitles pick below is the better automatic choice, so it still replaces one.
+        hasShownText = textOff || tracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_TEXT && group.isSelected &&
+                (0 until group.length).none { i ->
+                    group.isTrackSelected(i) &&
+                        com.streamflixreborn.streamflix.torrent.StremioSubtitles.isAddonLabel(group.getTrackFormat(i).label)
+                }
+        }
+        if (textOff && tracksKnown) fired = true
+    }
+
+    /** The viewer turned subtitles off: no automatic pick for this player any more. */
+    fun stop() {
+        fired = true
     }
 
     /** The subtitle to download now, or null. Returns each player's one automatic pick only once. */

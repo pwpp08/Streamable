@@ -196,6 +196,7 @@ class PlayerTvFragment : Fragment() {
     /** Subtitle/audio/speed/sideloaded subtitles of the stream being replaced (see PlaybackSnapshot). */
     private var pendingSnapshot: PlaybackSnapshot? = null
     private var stickyReportedServerId: String? = null
+    private var noticeReportedServerId: String? = null
     private var frameRateMatcher: FrameRateMatcher? = null
     private lateinit var progressHandler: android.os.Handler
     private lateinit var progressRunnable: Runnable
@@ -316,6 +317,14 @@ class PlayerTvFragment : Fragment() {
         setupNextUi()
         initializePlayer(false)
         initializeVideo()
+        com.streamflixreborn.streamflix.fragments.player.engine.LoadingStatus.run(
+            owner = viewLifecycleOwner,
+            context = requireContext(),
+            model = { _binding?.nextUi?.model },
+            player = { if (::player.isInitialized) player else null },
+            video = { currentVideo },
+            step = { viewModel.loadingStep },
+        )
         collectRemoteControl()
         binding.nextUi.post { if (_binding != null) binding.nextUi.focusCompose() }
 
@@ -412,7 +421,9 @@ class PlayerTvFragment : Fragment() {
                         }
 
                         is PlayerViewModel.State.ManualServerFailed -> {
-                        showPlayerMessage(getString(R.string.player_manual_server_failed, state.server.name))
+                        showPlayerMessage(getString(R.string.player_stream_failed, state.server.name))
+                        // With a remote there is no button to press: if nothing is playing, go on to the next stream.
+                        if (!mainIsHealthy()) viewModel.tryNext(state.server)
                     }
 
                     is PlayerViewModel.State.ChoiceUnavailable -> {
@@ -623,7 +634,15 @@ class PlayerTvFragment : Fragment() {
 
     /** The NextPlayer controls (D-pad navigation), wired to this fragment. */
     private fun setupNextUi() {
-        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = true)
+        nextUi = NextUiBinder(binding.nextUi, binding.settings, isTv = true).also { ui ->
+            ui.sideloadedLabel = {
+                if (sideloadedSubtitles.isActive) sideloadedSubtitles.label ?: getString(R.string.player_subtitle_loaded) else null
+            }
+            ui.onSubtitlesOff = {
+                sideloadedSubtitles.clear()
+                autoSubtitleFetch.stop()
+            }
+        }
         binding.nextUi.callbacks = object : NextUiCallbacks() {
             override fun onBack() {
                 findNavController().navigateUp()
@@ -1272,6 +1291,15 @@ class PlayerTvFragment : Fragment() {
                 updatePlayerScale()
                 matchFrameRate()
                 val server = currentServer ?: return
+                if (com.streamflixreborn.streamflix.fragments.player.engine.NoticeVideo.isNotice(player.duration)) {
+                    // A short "no streams" notice instead of the video: move on to the next stream.
+                    if (noticeReportedServerId != server.id) {
+                        noticeReportedServerId = server.id
+                        player.pause()
+                        viewModel.onNoticeVideo(server, player.duration)
+                    }
+                    return
+                }
                 if (stickyReportedServerId != server.id) {
                     stickyReportedServerId = server.id
                     viewModel.onPlaybackStarted(server)
@@ -1283,7 +1311,11 @@ class PlayerTvFragment : Fragment() {
             reportSilentAudio(tracks)
             autoSubtitles?.onTracksChanged(tracks)
             if (::player.isInitialized) subtitleRecall.onTracksChanged(player, tracks)
-            autoSubtitleFetch.onTracks(tracks)
+            autoSubtitleFetch.onTracks(
+                tracks,
+                textOff = ::player.isInitialized && !sideloadedSubtitles.isActive &&
+                    C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes,
+            )
             maybeFetchAutoSubtitle()
             matchFrameRate()
         }

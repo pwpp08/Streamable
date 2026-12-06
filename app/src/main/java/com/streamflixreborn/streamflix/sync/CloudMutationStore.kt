@@ -28,6 +28,28 @@ object CloudMutationStore {
             .any { it.queueKey == remote.queueKey && it.clientUpdatedAtMillis >= remote.clientUpdatedAtMillis }
     }
 
+    private const val REMOVED = "removed_from_continue_watching"
+
+    /** Remembers (across restarts) that the viewer removed [queueKey] from Continue Watching at [atMillis]. */
+    @Synchronized
+    fun recordRemoval(context: Context, profileId: String, queueKey: String, atMillis: Long) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val map = runCatching { org.json.JSONObject(prefs.getString(REMOVED, null) ?: "{}") }.getOrDefault(org.json.JSONObject())
+        map.put(profileId + "|" + queueKey, atMillis)
+        // Keep the newest 500.
+        if (map.length() > 500) {
+            val keys = map.keys().asSequence().toList().sortedBy { map.optLong(it) }
+            keys.take(map.length() - 500).forEach { map.remove(it) }
+        }
+        prefs.edit().putString(REMOVED, map.toString()).apply()
+    }
+
+    /** When the viewer removed this item from Continue Watching on this device, or null. */
+    fun removedAt(context: Context, profileId: String, queueKey: String): Long? {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(REMOVED, null) ?: return null
+        return runCatching { org.json.JSONObject(raw).optLong(profileId + "|" + queueKey, 0L) }.getOrDefault(0L).takeIf { it > 0L }
+    }
+
     @Synchronized
     fun enqueue(context: Context, profileId: String, state: RemoteMediaState) {
         lastLocalChange.merge(profileId + "|" + state.queueKey, state.clientUpdatedAtMillis, ::maxOf)

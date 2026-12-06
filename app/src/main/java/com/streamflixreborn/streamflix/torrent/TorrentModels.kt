@@ -15,6 +15,10 @@ data class TorrentStream(
     val languages: String,
     val height: Int,
     val trackers: List<String>,
+    /** The rest of what the addon wrote about the file (flags, audio, size lines); for display and filters only. */
+    val info: String = "",
+    /** Stremio's bingeGroup (see [AddonStream.Direct.group]). */
+    val group: String = "",
 )
 
 /** `torrent://<infoHash>/<fileIdx>?h=1080&n=<name>&tr=<tracker>&tr=...` */

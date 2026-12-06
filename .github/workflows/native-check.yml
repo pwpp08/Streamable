@@ -1,0 +1,32 @@
+name: Native engine check
+
+# Compiles the librqbit download engine (native/sf-torrent) for Android without releasing anything.
+on:
+  push:
+    branches: ['native-dev']
+    paths: ['native/**', '.github/workflows/native-check.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/sf-torrent
+      - name: Build for arm64 and armv7
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK: $ANDROID_NDK_HOME"
+          cargo install cargo-ndk --locked
+          cd native/sf-torrent
+          cargo ndk --platform 23 -t arm64-v8a -t armeabi-v7a -o out build --release
+          ls -la out/*/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsftorrent
+          path: native/sf-torrent/out

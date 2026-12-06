@@ -193,6 +193,8 @@ class DownloadsMobileFragment : Fragment() {
             val failure = item.message?.takeIf { item.status == DownloadTracker.Status.FAILED }
             binding.tvDownloadStatus.text = listOfNotNull(size, DownloadActions.statusText(context, item), failure)
                 .joinToString(" · ")
+            binding.tvDownloadLive.text = item.live.orEmpty()
+            binding.tvDownloadLive.visibility = if (item.live.isNullOrEmpty()) View.GONE else View.VISIBLE
 
             val showProgress = item.status in setOf(
                 DownloadTracker.Status.DOWNLOADING,

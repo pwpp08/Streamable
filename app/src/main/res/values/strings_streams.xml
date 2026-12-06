@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_title">Streams</string>
+    <string name="streams_all">All</string>
+    <string name="streams_loading">Looking for streams…</string>
+    <string name="streams_none">No streams found for this title</string>
+    <string name="streams_none_filtered">Nothing matches your filters</string>
+    <string name="streams_count">%1$d of %2$d</string>
+    <string name="streams_show_all">Show all %1$d</string>
+    <string name="streams_show_less">Show fewer</string>
+    <string name="streams_filters">Filters</string>
+    <string name="streams_filters_active">Filters · %1$d</string>
+    <string name="streams_filters_reset">Reset</string>
+    <string name="streams_filters_saved">Your filters are kept for every title</string>
+    <string name="streams_kind">Type</string>
+    <string name="streams_kind_web">Web streams</string>
+    <string name="streams_kind_torrent">Torrents</string>
+    <string name="streams_language">Audio language</string>
+    <string name="streams_hdr_only">HDR / Dolby Vision only</string>
+    <string name="streams_seeders_any">Any</string>
+    <string name="settings_subtitle_addons_title">Subtitle addon links</string>
+    <string name="settings_subtitle_addons_summary">Stremio&#8217;s OpenSubtitles is built in. Paste more Stremio subtitle addon links (one per line) to have their subtitles ready in the player.</string>
+    <string name="settings_subtitle_addons_dialog">One link per line, exactly as the setup page of the addon gives it (stremio:// or https:// ending in manifest.json).</string>
+    <string name="player_stream_failed">%1$s did not play</string>
+    <string name="player_try_next">Try next stream</string>
+    <string name="player_step_asking">Asking the addons for streams…</string>
+    <string name="player_step_starting">Starting %1$s…</string>
+    <string name="torrent_status_finding">Finding peers… %1$d connected · %2$d s</string>
+    <string name="torrent_status">%1$d peers · %2$s/s · %3$d%% ready</string>
+    <string name="download_live_speed">↓ %1$s/s</string>
+    <string name="download_live_peers">%1$d peers</string>
+    <string name="download_live_peers_of">%1$d of %2$d peers</string>
+    <string name="download_live_seeders">%1$d seeders</string>
+    <string name="download_live_eta_s">%1$d s left</string>
+    <string name="download_live_eta_m">%1$d min left</string>
+    <string name="download_live_eta_h">%1$d h %2$d min left</string>
+    <string name="download_live_metadata">Finding the file list… %1$s</string>
+    <string name="download_torrent_damaged">The downloaded file is damaged; try another stream</string>
+    <string name="download_live_testing">Testing engines: %1$s</string>
+</resources>

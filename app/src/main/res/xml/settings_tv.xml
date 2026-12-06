@@ -306,6 +306,12 @@
                     android:title="@string/settings_addons_title"
                     android:summary="@string/settings_addons_summary"
                     android:dialogMessage="@string/settings_addons_dialog" />
+
+                <EditTextPreference
+                    android:key="SUBTITLE_ADDONS"
+                    android:title="@string/settings_subtitle_addons_title"
+                    android:summary="@string/settings_subtitle_addons_summary"
+                    android:dialogMessage="@string/settings_subtitle_addons_dialog" />
             </PreferenceCategory>
 
             <PreferenceCategory

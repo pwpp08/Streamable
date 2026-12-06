@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_title">Streamek</string>
+    <string name="streams_all">Mind</string>
+    <string name="streams_loading">Streamek keresése…</string>
+    <string name="streams_none">Nincs stream ehhez a címhez</string>
+    <string name="streams_none_filtered">Nincs a szűrőkre illeszkedő stream</string>
+    <string name="streams_count">%1$d / %2$d</string>
+    <string name="streams_show_all">Mind a %1$d mutatása</string>
+    <string name="streams_show_less">Kevesebb</string>
+    <string name="streams_filters">Szűrők</string>
+    <string name="streams_filters_active">Szűrők · %1$d</string>
+    <string name="streams_filters_reset">Alaphelyzet</string>
+    <string name="streams_filters_saved">A szűrők minden címnél megmaradnak</string>
+    <string name="streams_kind">Típus</string>
+    <string name="streams_kind_web">Web streamek</string>
+    <string name="streams_kind_torrent">Torrentek</string>
+    <string name="streams_language">Hang nyelve</string>
+    <string name="streams_hdr_only">Csak HDR / Dolby Vision</string>
+    <string name="streams_seeders_any">Bármennyi</string>
+    <string name="settings_subtitle_addons_title">Felirat-addon linkek</string>
+    <string name="settings_subtitle_addons_summary">A Stremio OpenSubtitles be van építve. Illessz be további Stremio felirat-addon linkeket (soronként egyet), hogy a feliratok készen álljanak a lejátszóban.</string>
+    <string name="settings_subtitle_addons_dialog">Soronként egy link, pontosan ahogy az addon beállító oldala adja (stremio:// vagy https://, manifest.json véggel).</string>
+    <string name="player_stream_failed">%1$s nem indult el</string>
+    <string name="player_try_next">Következő stream</string>
+    <string name="torrents_menu">Stream választása</string>
+    <string name="player_step_asking">Streamek lekérése az addonoktól…</string>
+    <string name="player_step_starting">%1$s indítása…</string>
+    <string name="torrent_status_finding">Peerek keresése… %1$d kapcsolódva · %2$d mp</string>
+    <string name="torrent_status">%1$d peer · %2$s/s · %3$d%% kész</string>
+    <string name="download_live_speed">↓ %1$s/s</string>
+    <string name="download_live_peers">%1$d partner</string>
+    <string name="download_live_peers_of">%1$d / %2$d partner</string>
+    <string name="download_live_seeders">%1$d seeder</string>
+    <string name="download_live_eta_s">még %1$d mp</string>
+    <string name="download_live_eta_m">még %1$d perc</string>
+    <string name="download_live_eta_h">még %1$d ó %2$d perc</string>
+    <string name="download_live_metadata">Fájllista keresése… %1$s</string>
+    <string name="download_torrent_damaged">A letöltött fájl sérült; próbálj másik streamet</string>
+    <string name="download_live_testing">Motorok tesztelése: %1$s</string>
+</resources>

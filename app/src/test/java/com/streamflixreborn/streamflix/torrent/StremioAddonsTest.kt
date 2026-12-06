@@ -13,7 +13,10 @@ class StremioAddonsTest {
         assertEquals("https://x.example.com/cfg", StremioAddons.normalize(" https://x.example.com/cfg/manifest.json "))
         assertNull(StremioAddons.normalize("https://torrentio.strem.fun/sort=qualitysize/manifest.json"))
         assertNull(StremioAddons.normalize("not a link"))
-        assertEquals(2, StremioAddons.configured("https://a.example.com/x\n\nstremio://b.example.com/y/manifest.json\nhttps://a.example.com/x").size)
+        val builtIn = StremioAddons.configured("")
+        val pasted = StremioAddons.configured("https://a.example.com/x\n\nstremio://b.example.com/y/manifest.json\nhttps://a.example.com/x") - builtIn.toSet()
+        assertEquals(listOf("https://a.example.com/x", "https://b.example.com/y"), pasted)
+        assertTrue("PlavioHD and HdHub are built in", builtIn.any { "plavio" in it } && builtIn.any { "hdhub" in it })
     }
 
     @Test

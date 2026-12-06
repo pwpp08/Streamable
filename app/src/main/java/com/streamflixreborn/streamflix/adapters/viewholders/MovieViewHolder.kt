@@ -1020,8 +1020,10 @@ class MovieViewHolder(
             bindUnreleased(this, binding.btnMovieFavorite)
             if (isUnreleased()) return@apply
             setOnClickListener {
-                // Este botón ya navega al reproductor, no a otra página de detalles.
-                // Generalmente non necesita el cambio de proveedor, pero lo añadimos por seguridad.
+                // Stremio-style: a film not started yet opens the stream list; resuming plays at once
+                // on the source it played last time.
+                val resuming = (movie.watchHistory?.lastPlaybackPositionMillis ?: 0L) > 0L
+                if (!resuming && scrollToStreams()) return@setOnClickListener
                 checkProviderAndRun {
                     findNavController().navigate(MovieMobileFragmentDirections.actionMovieToPlayer(
                         id = movie.id,
@@ -1125,6 +1127,22 @@ class MovieViewHolder(
             binding.btnMovieFavorite,
             binding.btnMovieWatched,
         )
+    }
+
+    /** Scrolls the film page so the stream list sits at the top. False when the page has no stream list. */
+    private fun scrollToStreams(): Boolean {
+        val rv = itemView.parent as? RecyclerView ?: return false
+        val adapter = rv.adapter ?: return false
+        val target = (0 until adapter.itemCount).firstOrNull {
+            adapter.getItemViewType(it) == AppAdapter.Type.MOVIE_STREAMS_MOBILE.ordinal
+        } ?: return false
+        val lm = rv.layoutManager ?: return false
+        val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(rv.context) {
+            override fun getVerticalSnapPreference() = SNAP_TO_START
+        }
+        scroller.targetPosition = target
+        lm.startSmoothScroll(scroller)
+        return true
     }
 
     private fun displayCastMobile(binding: ContentMovieCastMobileBinding) {

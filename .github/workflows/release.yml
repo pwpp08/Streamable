@@ -17,6 +17,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/sf-torrent
+
+      - name: Build the download engine (librqbit, native/sf-torrent)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo install cargo-ndk --locked
+          cd native/sf-torrent
+          cargo ndk --platform 23 -t arm64-v8a -o ../../app/src/main/jniLibs build --release
+          ls -la ../../app/src/main/jniLibs/*/libsftorrent.so
 
       - name: Restore signing key and local config
         env:
@@ -39,16 +53,11 @@ jobs:
           echo "" >> local.properties
           echo "DEFAULT_ADDONS=$DEFAULT_ADDONS" >> local.properties
 
-      - name: Build full APK (all ABIs)
+      - name: Build phone APK (arm64-v8a, every modern phone)
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease -PonlyAbi=arm64-v8a --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "Streamable-${GITHUB_REF_NAME#v}.apk"
-
-      - name: Build slim APK (armeabi-v7a, for 32-bit projectors)
-        run: |
-          ./gradlew :app:assembleRelease -PonlyAbi=armeabi-v7a --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "Streamable-${GITHUB_REF_NAME#v}-armeabi-v7a.apk"
 
       - name: Publish release
         env:

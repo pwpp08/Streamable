@@ -19,9 +19,15 @@ __pycache__/
 /nextui/build
 /app/build
 
+<<<<<<< HEAD
 # Desktop build output and the VLC copied in by the release workflow
 /desktop/build
 /desktop/.gradle
 /desktop/.kotlin
 /desktop/resources/windows
 /desktop/resources/macos
+=======
+# Built by CI from native/sf-torrent (cargo-ndk)
+app/src/main/jniLibs/*/libsftorrent.so
+native/sf-torrent/target/
+>>>>>>> origin/main

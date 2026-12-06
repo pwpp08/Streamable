@@ -91,6 +91,9 @@ class NextUiModel {
 
     /** Host-driven: looking up servers or resolving a stream. Buffering is picked up on its own. */
     var isLoading by mutableStateOf(true)
+
+    /** A line under the loading indicator: what is being waited for (addons, torrent peers and speed). */
+    var loadingStatus by mutableStateOf<String?>(null)
     var message by mutableStateOf<Message?>(null)
         private set
 

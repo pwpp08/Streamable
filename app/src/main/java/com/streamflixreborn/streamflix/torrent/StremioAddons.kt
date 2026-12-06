@@ -44,35 +44,94 @@ object StremioAddons {
         return url.takeIf { it.length > 10 }
     }
 
-    /** Links built into the app at build time (separated by |), then the ones the viewer pasted. */
+    /**
+     * Free web-stream addons built in for everyone (no account, no personal settings in the link).
+     * Measured 2026-12-06: PlavioHD real 4K/1080p starting in about 0.5 s; HdHub answers in about 0.3 s
+     * with fast 1080p links.
+     */
+    private val BUILT_IN = listOf(
+        "https://hd.plavio.site",
+        "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9",
+    )
+
+    /** Links built into the app at build time (separated by |), the free built-in ones, then the ones the viewer pasted. */
     fun configured(text: String = UserPreferences.stremioAddons): List<String> =
-        (com.streamflixreborn.streamflix.BuildConfig.DEFAULT_ADDONS.split('|') + text.lines()).mapNotNull(::normalize).distinct()
+        (com.streamflixreborn.streamflix.BuildConfig.DEFAULT_ADDONS.split('|') + BUILT_IN + text.lines()).mapNotNull(::normalize).distinct()
 
     private val names = ConcurrentHashMap<String, String>()
 
+    /** Types and id prefixes an addon's manifest lists; empty means "anything". */
+    class Support(val types: Set<String>, val prefixes: List<String>)
+    private val support = ConcurrentHashMap<String, Support>()
+
+    /**
+     * The request path for [base], in the id form its manifest asks for (IMDb "tt…" or "tmdb:…"), or null when the
+     * addon says it does not do this type. An addon whose manifest can't be read is asked with the IMDb id.
+     */
+    private suspend fun pathFor(base: String, videoType: Video.Type, imdb: suspend (Long) -> String?): String? {
+        if (!support.containsKey(base)) {
+            // Read on an earlier run: used at once and read again in the background.
+            val saved = runCatching { store?.loadManifest(base) }.getOrNull()
+            if (saved != null && runCatching { readManifest(base, saved) }.getOrNull() != null) background.launch { manifest(base) }
+            else withTimeoutOrNull(MANIFEST_TIMEOUT_MS) { manifest(base) }
+        }
+        val s = support[base]
+        val type = if (videoType is Video.Type.Movie) "movie" else "series"
+        if (s != null && s.types.isNotEmpty() && type !in s.types) return null
+        val wantsImdb = s == null || s.prefixes.isEmpty() || s.prefixes.any { it.startsWith("tt") }
+        val tmdbPrefix = s?.prefixes?.firstOrNull { it.startsWith("tmdb") }
+        val tmdbId = when (videoType) {
+            is Video.Type.Movie -> videoType.id
+            is Video.Type.Episode -> videoType.tvShow.id
+        }.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        val tmdbPath = if (tmdbPrefix != null && tmdbId != null) tmdbPrefix.removeSuffix(":") + ":" + tmdbId else null
+        // An addon that also takes TMDb ids is not held up by a slow IMDb lookup.
+        val id = (if (wantsImdb) imdb(if (tmdbPath != null) QUICK_IMDB_MS else IMDB_WAIT_MS) else null)
+            ?: tmdbPath ?: return null
+        return when (videoType) {
+            is Video.Type.Movie -> "movie/$id"
+            is Video.Type.Episode -> "series/$id:${videoType.season.number}:${videoType.number}"
+        }
+    }
+
     /** Reads an addon's manifest; null when it isn't a Stremio addon that offers streams. */
-    suspend fun manifest(baseUrl: String, client: OkHttpClient = NetworkClient.default): Addon? = withContext(Dispatchers.IO) {
+    suspend fun manifest(baseUrl: String, client: OkHttpClient = NetworkClient.default): Addon? = withContext(io) {
         runCatching {
-            val body = client.newCall(Request.Builder().url("$baseUrl/manifest.json").build()).execute().use {
+            // A hard limit: the stream list waits for this, and the shared client allows 30 s per step.
+            val quick = client.newBuilder().callTimeout(MANIFEST_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
+            val body = quick.newCall(Request.Builder().url("$baseUrl/manifest.json").build()).execute().use {
                 if (it.isSuccessful) it.body?.string() else null
             } ?: return@runCatching null
-            val json = JsonParser.parseString(body).asJsonObject
-            val resources = json.getAsJsonArray("resources")?.mapNotNull { r ->
-                when {
-                    r.isJsonPrimitive -> r.asString
-                    r.isJsonObject -> r.asJsonObject.get("name")?.asString
-                    else -> null
-                }
-            }.orEmpty()
-            if ("stream" !in resources) return@runCatching null
-            val name = json.get("name")?.asString?.trim().orEmpty().ifBlank { "Addon" }
-            names[baseUrl] = name
-            Addon(baseUrl, name)
+            readManifest(baseUrl, body)?.also { runCatching { store?.saveManifest(baseUrl, body) } }
         }.getOrNull()
     }
 
-    suspend fun nameOf(baseUrl: String): String = names[baseUrl] ?: manifest(baseUrl)?.name
-        ?: baseUrl.substringAfter("://").substringBefore('/')
+    /** Learns an addon's name and what it answers from its manifest; null when it offers no streams. */
+    private fun readManifest(baseUrl: String, body: String): Addon? {
+        val json = JsonParser.parseString(body).asJsonObject
+        val resources = json.getAsJsonArray("resources")?.mapNotNull { r ->
+            when {
+                r.isJsonPrimitive -> r.asString
+                r.isJsonObject -> r.asJsonObject.get("name")?.asString
+                else -> null
+            }
+        }.orEmpty()
+        if ("stream" !in resources) return null
+        val name = json.get("name")?.asString?.trim().orEmpty().ifBlank { "Addon" }
+        names[baseUrl] = name
+        // What the addon says it answers: types and id prefixes, for the stream resource or the whole addon.
+        fun strings(o: JsonObject?, key: String) = o?.getAsJsonArray(key)?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString }
+        val streamResource = json.getAsJsonArray("resources")?.firstOrNull { it.isJsonObject && it.asJsonObject.get("name")?.asString == "stream" }?.asJsonObject
+        support[baseUrl] = Support(
+            types = (strings(streamResource, "types") ?: strings(json, "types")).orEmpty().toSet(),
+            prefixes = (strings(streamResource, "idPrefixes") ?: strings(json, "idPrefixes")).orEmpty(),
+        )
+        return Addon(baseUrl, name)
+    }
+
+    private fun hostOf(baseUrl: String) = baseUrl.substringAfter("://").substringBefore('/')
+
+    suspend fun nameOf(baseUrl: String): String = names[baseUrl] ?: manifest(baseUrl)?.name ?: hostOf(baseUrl)
 
     /** Builds servers from every configured addon, asked in parallel; slow or broken ones are skipped. */
     class Servers(
@@ -85,11 +144,11 @@ object StremioAddons {
         suspend fun servers(videoType: Video.Type, refresh: Boolean = false): List<Video.Server> {
             val bases = addons()
             if (bases.isEmpty()) return emptyList()
-            val imdb = imdbIdFor(videoType) ?: return emptyList()
+            val imdb = withTimeoutOrNull(IMDB_WAIT_MS) { background.async { imdbIdFor(videoType) }.await() } ?: return emptyList()
             val path = pathFor(videoType, imdb)
             return coroutineScope {
                 bases.mapIndexed { index, base ->
-                    async(Dispatchers.IO) {
+                    async(io) {
                         val started = System.currentTimeMillis()
                         val tag = "addon ${index + 1}/${bases.size}"
                         // The list waits a limited time; a slow addon keeps going in the background and its
@@ -172,7 +231,12 @@ object StremioAddons {
 
     private val answers = ConcurrentHashMap<String, Cached>()
     private val asking = ConcurrentHashMap<String, CompletableDeferred<List<AddonStream>?>>()
-    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Addon requests each hold a thread while they wait. A pool of their own means other work filling the
+     * shared IO threads (64 at most) can never hold the stream list back.
+     */
+    private val io = Dispatchers.IO.limitedParallelism(48)
+    private val background = CoroutineScope(SupervisorJob() + io)
 
     /**
      * One addon request, kept alive in the background past the caller's patience. Answers are reused
@@ -195,14 +259,24 @@ object StremioAddons {
                 // asked for first, so playback never begins on a link that fails.
                 val checked = CompletableDeferred<List<AddonStream>?>()
                 background.launch {
-                    if (linkAlive(client, known.streams) == false) {
-                        logger("$tag: the saved link (${age / 60_000} min old) no longer answers; asking for a fresh one")
+                    try {
+                        if (linkAlive(client, known.streams) == false) {
+                            logger("$tag: the saved link (${age / 60_000} min old) no longer answers; asking for a fresh one")
+                            answers.remove(key)
+                            checked.complete(ask(client, url, tag, key).await())
+                        } else {
+                            logger("$tag: answered from the saved copy (${age / 60_000} min old), asking again in the background")
+                            ask(client, url, tag, key)
+                            checked.complete(known.streams)
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // A saved copy that can't be used is dropped and asked for again; it must never end the app.
+                        logger("$tag: the saved copy could not be used (${e.javaClass.simpleName}); asking for a fresh one")
                         answers.remove(key)
-                        checked.complete(ask(client, url, tag, key).await())
-                    } else {
-                        logger("$tag: answered from the saved copy (${age / 60_000} min old), asking again in the background")
-                        ask(client, url, tag, key)
-                        checked.complete(known.streams)
+                        runCatching { store?.delete(url) }
+                        runCatching { checked.complete(ask(client, url, tag, key).await()) }
                     }
                 }
                 return checked
@@ -220,7 +294,7 @@ object StremioAddons {
             .sortedBy { if (DirectPicker.sourceOf(it.label)?.contains("sirius", ignoreCase = true) == true) 0 else 1 }
             .firstOrNull() ?: return null
         val quick = client.newBuilder().callTimeout(ALIVE_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
-        return withContext(Dispatchers.IO) {
+        return withContext(io) {
             runCatching {
                 val request = Request.Builder().url(d.url).apply {
                     d.headers.forEach { (k, v) -> runCatching { header(k, v) } }
@@ -262,30 +336,22 @@ object StremioAddons {
             val done = CompletableDeferred<List<AddonStream>?>()
             background.launch {
                 val started = System.currentTimeMillis()
-                val patient = client.newBuilder().callTimeout(75, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS).build()
-                var body: String? = null
-                var attempt = 0
-                while (body == null && attempt < 2) {
-                    attempt++
-                    val outcome = runCatching {
-                        patient.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                            if (r.isSuccessful) r.body?.string() else { logger("$tag attempt $attempt: HTTP ${r.code}"); null }
-                        }
+                // Asked once and waited for, the way Stremio does: PenguPlay prepares its answer on the
+                // server, and repeated or parallel requests only make that slower.
+                val patient = client.newBuilder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
+                val outcome = runCatching {
+                    patient.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string() else { logger("$tag: HTTP ${r.code}"); null }
                     }
-                    body = outcome.getOrNull()
-                    outcome.exceptionOrNull()?.let { logger("$tag attempt $attempt: ${it.javaClass.simpleName} after ${System.currentTimeMillis() - started} ms") }
-                    // A refusal that came quickly is worth one more go; after a long wait it is not.
-                    if (body == null && (attempt >= 2 || System.currentTimeMillis() - started > 15_000)) break
-                    if (body == null) delay(500)
                 }
-                // Heights are read here too, so whoever asks next gets the finished list.
-                val streams = body?.let { runCatching { measured(AddonStreamParser.parse(it)) }.getOrNull() }
+                val body = outcome.getOrNull()
+                outcome.exceptionOrNull()?.let { logger("$tag: ${it.javaClass.simpleName} after ${System.currentTimeMillis() - started} ms") }
+                val streams = body?.let { runCatching { AddonStreamParser.parse(it) }.getOrNull() }
                 if (streams != null) {
                     val now = System.currentTimeMillis()
                     answers[key] = Cached(now, streams)
                     runCatching { store?.save(url, now, streams) }
                     logger("$tag: ${streams.size} streams ready in ${System.currentTimeMillis() - started} ms")
-                    warm(patient, streams, tag)
                 }
                 asking.remove(key)
                 done.complete(streams)
@@ -301,6 +367,8 @@ object StremioAddons {
         val picks = DirectPicker.pick(streams.mapNotNull { it.direct }, max = 6, perSource = 2)
             .sortedBy { if (DirectPicker.sourceOf(it.label)?.contains("sirius", ignoreCase = true) == true) 0 else 1 }
             .take(WARM_LINKS)
+        // The best link also gets its media playlist and first chunk fetched, so the host's caches are hot.
+        picks.firstOrNull()?.let { best -> background.launch { runCatching { warmDeep(client, best, tag) } } }
         picks.forEach { d ->
             background.launch {
                 val began = System.currentTimeMillis()
@@ -318,6 +386,45 @@ object StremioAddons {
             }
         }
     }
+
+    /** Master playlist, then the best variant's playlist, then the first bytes of its first chunk. */
+    private fun warmDeep(client: OkHttpClient, d: AddonStream.Direct, tag: String) {
+        val began = System.currentTimeMillis()
+        val quick = client.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
+        fun get(url: String, maxBytes: Long): String? = runCatching {
+            val request = Request.Builder().url(url).apply { d.headers.forEach { (k, v) -> runCatching { header(k, v) } } }.build()
+            quick.newCall(request).execute().use { r ->
+                if (!r.isSuccessful) return@use null
+                val source = r.body?.source() ?: return@use null
+                source.request(maxBytes)
+                source.buffer.snapshot().utf8()
+            }
+        }.getOrNull()
+
+        val master = get(d.url, 256 * 1024)?.takeIf { it.startsWith("#EXTM3U") } ?: return
+        var mediaUrl = d.url
+        var media = master
+        if (master.contains("#EXT-X-STREAM-INF")) {
+            val lines = master.lines()
+            var bestHeight = -1
+            var bestUri: String? = null
+            lines.forEachIndexed { i, line ->
+                if (!line.startsWith("#EXT-X-STREAM-INF")) return@forEachIndexed
+                val height = Regex("RESOLUTION=\\d+x(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val uri = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+                if (uri != null && height > bestHeight) { bestHeight = height; bestUri = uri }
+            }
+            val variant = bestUri?.let { resolveUrl(d.url, it) } ?: return
+            media = get(variant, 512 * 1024)?.takeIf { it.startsWith("#EXTM3U") } ?: return
+            mediaUrl = variant
+        }
+        val segment = media.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()?.let { resolveUrl(mediaUrl, it) } ?: return
+        get(segment, 768 * 1024)
+        logger("$tag: warmed the playlist and first chunk of ${DirectPicker.sourceOf(d.label) ?: "?"} in ${System.currentTimeMillis() - began} ms")
+    }
+
+    private fun resolveUrl(base: String, relative: String): String? =
+        runCatching { java.net.URI(base).resolve(relative).toString() }.getOrNull()
 
     /**
      * Starts asking the addons about [videoType] now, so the answer is ready when the player opens.
@@ -343,6 +450,10 @@ object StremioAddons {
         fun load(url: String): Pair<Long, List<AddonStream>>?
         fun save(url: String, at: Long, streams: List<AddonStream>)
         fun delete(url: String)
+
+        /** An addon's manifest, so a cold start asks for streams without reading the manifest first. */
+        fun loadManifest(base: String): String? = null
+        fun saveManifest(base: String, json: String) {}
     }
 
     @Volatile var store: AnswerStore? = null
@@ -379,6 +490,60 @@ object StremioAddons {
     /** Direct links keep their headers here, so a copied server object still plays. */
     private val videos = ConcurrentHashMap<String, Video>()
 
+    fun register(id: String, video: Video) {
+        videos[id] = video
+    }
+
+    class Offer(val addon: String, val streams: List<AddonStream>)
+
+    /**
+     * Everything each source knows about a title, for the list a viewer picks from by hand. Sources are
+     * asked in parallel and share their answers with the player's own requests, so opening the list also
+     * warms playback. A source that does not answer within [patienceMs] is left out.
+     */
+    suspend fun offers(
+        videoType: Video.Type,
+        includeTorrentio: Boolean,
+        patienceMs: Long = LIST_PATIENCE_MS,
+        onEach: suspend (Offer) -> Unit = {},
+    ): List<Offer> = coroutineScope {
+        val began = System.currentTimeMillis()
+        // Looked up on the side: a slow lookup holds back only the sources that can't do without it.
+        val imdbJob = background.async { runCatching { TorrentImdb.resolve(videoType) }.getOrNull() }
+        if (TorrentImdb.knownNow(videoType) == null) background.launch {
+            val found = imdbJob.await()
+            logger("IMDb id ${if (found != null) "found" else "not found"} in ${System.currentTimeMillis() - began} ms")
+        }
+        suspend fun imdbWithin(ms: Long): String? =
+            if (imdbJob.isCompleted) imdbJob.await() else withTimeoutOrNull(ms) { imdbJob.await() }
+        val client = NetworkClient.default
+        val sources = buildList {
+            configured().forEach { add(it) }
+            if (includeTorrentio) add(TORRENTIO)
+        }.distinct()
+        sources.mapIndexed { index, base ->
+            async(io) {
+                val tag = "list ${index + 1}/${sources.size}"
+                val path = if (base == TORRENTIO) imdbWithin(IMDB_WAIT_MS)?.let { pathFor(videoType, it) }
+                else pathFor(base, videoType) { ms -> imdbWithin(ms) }
+                if (path == null) {
+                    logger("$tag: not asked (no id it takes, or not this type) after ${System.currentTimeMillis() - began} ms")
+                    return@async null
+                }
+                val ready = System.currentTimeMillis() - began
+                if (ready > 1_000) logger("$tag: asked only after $ready ms (id or manifest)")
+                val name = if (base == TORRENTIO) "Torrentio" else names[base] ?: hostOf(base)
+                val streams = withTimeoutOrNull(patienceMs) {
+                    fetchJson(client, "$base/stream/$path.json", tag, false).await()
+                }
+                if (streams.isNullOrEmpty()) null else Offer(name, streams).also { onEach(it) }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private const val TORRENTIO = "https://torrentio.strem.fun/sort=qualitysize"
+    private const val LIST_PATIENCE_MS = 25_000L
+
     fun isAddonServer(server: Video.Server) = server.id.startsWith("addon:")
 
     fun videoFor(server: Video.Server): Video = server.video ?: videos[server.id] ?: Video(source = server.src)
@@ -388,6 +553,10 @@ object StremioAddons {
     private const val ANSWER_TTL_MS = 10 * 60_000L
     private const val KEEP_MS = 30L * 24 * 60 * 60_000L
     private const val ALIVE_TIMEOUT_MS = 3_000L
+    private const val MANIFEST_TIMEOUT_MS = 6_000L
+    /** How long a source that needs the IMDb id waits for it; one that can take the TMDb id waits [QUICK_IMDB_MS]. */
+    private const val IMDB_WAIT_MS = 6_000L
+    private const val QUICK_IMDB_MS = 1_500L
     private const val MEASURE_TIMEOUT_MS = 3_000L
     private const val MEASURE_CANDIDATES = 8
     private const val WARM_LINKS = 3
@@ -395,7 +564,15 @@ object StremioAddons {
 
 /** One stream an addon offered: a torrent, a direct web link, or something the app can't play. */
 data class AddonStream(val torrent: TorrentStream? = null, val direct: Direct? = null) {
-    data class Direct(val url: String, val height: Int, val label: String, val headers: Map<String, String>, val measured: Boolean = false)
+    data class Direct(
+        val url: String,
+        val height: Int,
+        val label: String,
+        val headers: Map<String, String>,
+        val measured: Boolean = false,
+        /** Stremio's bingeGroup: streams of the same group continue with each other from episode to episode. */
+        val group: String = "",
+    )
 }
 
 /** Reads Stremio stream answers from any addon (Torrentio's emoji lines, MediaFusion's, plain ones). */
@@ -432,7 +609,10 @@ object AddonStreamParser {
         val height = heightRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()
             ?: if (fourK.containsMatchIn(text)) 2160 else 0
 
-        val hash = str(o, "infoHash")?.lowercase()
+        val group = str(hints, "bingeGroup").orEmpty()
+        val magnetUrl = str(o, "url")?.takeIf { it.startsWith("magnet:", true) }
+        // A torrent can also come as a magnet link in "url".
+        val hash = (str(o, "infoHash") ?: magnetUrl?.let { Regex("btih:([0-9a-fA-F]{40})").find(it)?.groupValues?.get(1) })?.lowercase()
         if (hash != null) {
             if (!hashRegex.matches(hash)) return null
             val lines = (title.ifBlank { description }).lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -460,6 +640,8 @@ object AddonStreamParser {
                     languages = "",
                     height = height,
                     trackers = trackers,
+                    info = lines.drop(1).joinToString(" | ").take(400),
+                    group = group,
                 ),
             )
         }
@@ -470,7 +652,7 @@ object AddonStreamParser {
         val headers = hints?.getAsJsonObject("proxyHeaders")?.getAsJsonObject("request")
             ?.entrySet()?.mapNotNull { (k, v) -> v.takeIf { it.isJsonPrimitive }?.let { k to it.asString } }?.toMap()
             .orEmpty()
-        return AddonStream(direct = AddonStream.Direct(url, height, (text + "\n" + fileName.orEmpty()).replace("\n", " | "), headers))
+        return AddonStream(direct = AddonStream.Direct(url, height, (text + "\n" + fileName.orEmpty()).replace("\n", " | "), headers, group = group))
     }
 }
 

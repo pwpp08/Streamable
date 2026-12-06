@@ -92,7 +92,21 @@ class TorrentPickerSheet : BottomSheetDialogFragment() {
             is TvShow -> target.title
             else -> ""
         }
-        buildFilters()
+        // The same stream list as the film page (all addons, kept filters) replaces the torrent-only list.
+        binding.btnTorrentFilters.isVisible = false
+        binding.llTorrentFilters.isVisible = false
+        binding.rvTorrents.isVisible = false
+        (binding.pbTorrents.parent as? View)?.isVisible = false
+        streams = com.streamflixreborn.streamflix.fragments.streams.StreamListView(requireContext()).also { list ->
+            list.onPlay = { option -> playServer(option.server) }
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
+                setPadding(pad, 0, pad, pad)
+                clipToPadding = false
+                addView(list)
+            }
+            (binding.root as ViewGroup).addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         when (target) {
             is Movie -> load()
             is TvShow -> {
@@ -184,8 +198,14 @@ class TorrentPickerSheet : BottomSheetDialogFragment() {
         else -> null
     }
 
+    private var streams: com.streamflixreborn.streamflix.fragments.streams.StreamListView? = null
+
     private fun load() {
         val type = videoType() ?: return
+        streams?.let {
+            it.load(type)
+            return
+        }
         loadJob?.cancel()
         all = emptyList()
         render()
@@ -333,10 +353,11 @@ class TorrentPickerSheet : BottomSheetDialogFragment() {
         }
     }
 
-    private fun play(option: TorrentOption) {
+    private fun play(option: TorrentOption) = playServer(TorrentBrowser.toServer(option))
+
+    private fun playServer(server: Video.Server) {
         val type = videoType() ?: return
         val target = item ?: return
-        val server = TorrentBrowser.toServer(option)
         val playerId = when (type) {
             is Video.Type.Movie -> type.id
             is Video.Type.Episode -> type.id

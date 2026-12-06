@@ -395,6 +395,16 @@ object UserPreferences {
         get() = Key.STREMIO_ADDONS.getString() ?: ""
         set(value) = Key.STREMIO_ADDONS.setString(value)
 
+    /** Extra Stremio subtitle addons, one link per line (Settings > Sources). */
+    var subtitleAddons: String
+        get() = Key.SUBTITLE_ADDONS.getString() ?: ""
+        set(value) = Key.SUBTITLE_ADDONS.setString(value)
+
+    /** The stream list's filters (JSON), kept until the viewer changes them. */
+    var streamFilter: String
+        get() = Key.STREAM_FILTER.getString() ?: ""
+        set(value) = Key.STREAM_FILTER.setString(value)
+
     var enableTmdb: Boolean
         get() = Key.ENABLE_TMDB.getBoolean() ?: true
         set(value) {
@@ -750,6 +760,8 @@ object UserPreferences {
         TORRENT_ENABLED,
         HIDE_OBSCURE_TITLES,
         STREMIO_ADDONS,
+        STREAM_FILTER,
+        SUBTITLE_ADDONS,
         TMDB_CATEGORIES,
         ENABLE_RECENTLY_WATCHED,
         PARENTAL_CONTROL_PIN,

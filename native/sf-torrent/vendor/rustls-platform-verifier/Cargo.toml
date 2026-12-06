@@ -1,0 +1,14 @@
+[package]
+# Stand-in for rustls-platform-verifier on Android. The real crate checks certificates through the
+# Android system (a JNI init plus a Kotlin component); this one checks them against the bundled
+# Mozilla roots (webpki-roots), which is all reqwest needs here (HTTP trackers, .torrent links).
+# Written for Streamable; same public API as the parts reqwest 0.13 uses.
+name = "rustls-platform-verifier"
+version = "0.7.99"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+webpki-roots = "1"

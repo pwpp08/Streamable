@@ -38,6 +38,26 @@ class SubtitleOffsetRenderersFactory(context: Context) : DefaultRenderersFactory
         .setAudioProcessors(arrayOf(LevelingAudioProcessor()))
         .build()
 
+    /**
+     * FFmpeg's audio decoders come after the phone's own: a file whose audio the phone can't decode (DTS,
+     * TrueHD, Dolby Digital Plus on many phones) plays with sound instead of silently or not at all.
+     */
+    override fun buildAudioRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        audioSink: AudioSink,
+        eventHandler: android.os.Handler,
+        eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+        runCatching {
+            out.add(io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
+        }
+    }
+
     override fun buildTextRenderers(
         context: Context,
         output: TextOutput,
