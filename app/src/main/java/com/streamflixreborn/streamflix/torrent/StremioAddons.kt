@@ -546,6 +546,20 @@ object StremioAddons {
 
     fun isAddonServer(server: Video.Server) = server.id.startsWith("addon:")
 
+    /**
+     * The viewer's order of sources (2026-12-07): HdHub first, PlavioHD second, any other addon next,
+     * PenguPlay last (its 4K is the fallback). Works on addon and server names.
+     */
+    fun priority(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            "hdhub" in n -> 0
+            "plavio" in n -> 1
+            "pengu" in n -> 3
+            else -> 2
+        }
+    }
+
     fun videoFor(server: Video.Server): Video = server.video ?: videos[server.id] ?: Video(source = server.src)
 
     private const val ADDON_TIMEOUT_MS = 20_000L

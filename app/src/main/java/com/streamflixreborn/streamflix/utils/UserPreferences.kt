@@ -381,9 +381,10 @@ object UserPreferences {
             TMDb3.rebuildService()
         }
     /** Torrent (P2P) sources; they share the user's IP with the swarm. */
+    /** Torrents were removed from the app (1.0.58): web streams only. Kept as a name for the code that asks. */
     var torrentEnabled: Boolean
-        get() = Key.TORRENT_ENABLED.getBoolean() ?: true
-        set(value) = Key.TORRENT_ENABLED.setBoolean(value)
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) = Unit
 
     /** Hides TMDb entries with no poster and no votes (stubs, clips and the like). */
     var hideObscureTitles: Boolean

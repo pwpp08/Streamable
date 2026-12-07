@@ -77,8 +77,12 @@ private val EDGE_SCRIM_MID = Color.Black.copy(alpha = 0.55f)
 /** NextPlayer's control surface, driven by a plain media3 [Player] and a small host-owned model. */
 @Composable
 fun NextUi(player: Player?, model: NextUiModel, callbacks: NextUiCallbacks) {
+    // On phones everything (buttons, text, the gaps between them) is drawn 15 % smaller, all in proportion;
+    // the projector keeps the full size, seen from across the room.
+    val base = androidx.compose.ui.platform.LocalDensity.current
+    val density = if (model.isTv) base else androidx.compose.ui.unit.Density(base.density * PHONE_UI_SCALE, base.fontScale)
     NextUiTheme {
-        CompositionLocalProvider(LocalIsTv provides model.isTv) {
+        CompositionLocalProvider(LocalIsTv provides model.isTv, androidx.compose.ui.platform.LocalDensity provides density) {
             if (player == null) {
                 Box(Modifier.fillMaxSize())
             } else {
@@ -88,6 +92,8 @@ fun NextUi(player: Player?, model: NextUiModel, callbacks: NextUiCallbacks) {
         }
     }
 }
+
+private const val PHONE_UI_SCALE = 0.85f
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -133,6 +139,7 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
         enableZoomGesture = model.gesturesEnabled,
         enablePanGesture = true,
         onContentScaleChanged = callbacks::onVideoContentScaleChanged,
+        fillZoomOverride = { model.fillZoom?.invoke() },
     )
     LaunchedEffect(videoZoomAndContentScaleState) {
         snapshotFlow {
@@ -351,6 +358,10 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
 
                     videoZoomAndContentScaleState.isZooming -> InfoView(
                         info = "${(videoZoomAndContentScaleState.zoom * 100).toInt()}%",
+                    )
+
+                    videoZoomAndContentScaleState.zoomedToFill != null -> InfoView(
+                        info = if (videoZoomAndContentScaleState.zoomedToFill == true) "Zoomed to fill" else "Original",
                     )
 
                     videoZoomAndContentScaleState.showContentScaleIndicator -> InfoView(

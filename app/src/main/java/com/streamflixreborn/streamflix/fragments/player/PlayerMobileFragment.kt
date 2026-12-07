@@ -179,7 +179,10 @@ class PlayerMobileFragment : Fragment() {
             playerView = binding.pvPlayer,
             scope = viewLifecycleOwner.lifecycleScope,
             player = { if (::player.isInitialized) player else null },
-        ).also { autoFit = it }
+        ).also { fit ->
+            autoFit = fit
+            binding.nextUi.model.fillZoom = { fit.fillZoom() }
+        }
         controller.start()
         controller.setScale(UserPreferences.playerResize.contentScale)
     }

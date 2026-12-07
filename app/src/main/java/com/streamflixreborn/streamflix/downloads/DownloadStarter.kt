@@ -53,6 +53,7 @@ object DownloadStarter {
 
     private const val TAG = "DownloadStarter"
     private const val RESOLVE_TIMEOUT_MS = 15_000L
+    private const val ADDON_WAIT_MS = 25_000L
     private const val PREPARE_TIMEOUT_MS = 30_000L
     private const val MAX_SUBTITLE_BYTES = 5L * 1024 * 1024
     private const val STOP_REASON_PAUSED = 1
@@ -203,9 +204,18 @@ object DownloadStarter {
             is Video.Type.Episode -> type.id
         }
         val servers = provider.getServers(typeId, type)
+        // The addons' files first (HdHub, PlavioHD, then PenguPlay), asked with time to answer: they are
+        // plain video files, the quickest to save. The provider's servers come after.
+        val addonServers = runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(ADDON_WAIT_MS) {
+                com.streamflixreborn.streamflix.torrent.StremioAddons.Servers().servers(type)
+            }
+        }.getOrNull().orEmpty().sortedBy { com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.name) }
         val sticky = StickyServers.get(context, StickyServers.key(provider, type))
+        val rest = servers.filter { s -> addonServers.none { it.id == s.id } }
+            .sortedBy { if (com.streamflixreborn.streamflix.torrent.StremioAddons.isAddonServer(it)) com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.name) else 5 }
         val ranked = DownloadRules.untried(
-            ServerRanker.rank(servers, stickyName = sticky),
+            addonServers + ServerRanker.rank(rest, stickyName = sticky),
             baseMeta.triedServers,
         ) { it.name }
         Log.d(TAG, "download $id: ${ranked.size} candidate servers: ${ranked.joinToString { it.name }}")

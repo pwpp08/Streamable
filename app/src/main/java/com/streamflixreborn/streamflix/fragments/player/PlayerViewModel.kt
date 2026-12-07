@@ -280,7 +280,9 @@ class PlayerViewModel(
             UserPreferences.spokenLanguages,
             keepAllLanguages = filter.languages.isNotEmpty(),
         )
+        // HdHub, then PlavioHD, then the rest, PenguPlay last; within each the saved sort.
         val sorted = catalog.sort(tidy, filter.sort)
+            .sortedBy { com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.addon) }
         // The next episode continues on the stream group the previous one played (Stremio's bingeGroup).
         val group = (type as? Video.Type.Episode)?.let { bingeGroups[it.tvShow.id] }
         return if (group.isNullOrEmpty()) sorted else sorted.sortedBy { if (it.group == group) 0 else 1 }
@@ -329,7 +331,8 @@ class PlayerViewModel(
                     collected += offer
                     val usable = ordered(listOf(offer), torrents, filter, type).filter(::isGood)
                     if (usable.isNotEmpty()) good.complete(Unit)
-                    if (usable.any { it.resolution == target }) best.complete(Unit)
+                    // Only HdHub or PlavioHD at the wanted quality starts at once; PenguPlay's is the fallback.
+                    if (usable.any { it.resolution == target && com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.addon) <= 1 }) best.complete(Unit)
                 }
             }
         }
@@ -340,10 +343,12 @@ class PlayerViewModel(
             }
         }
         if (best.isCompleted) {
-            StartTimeline.mark("a web stream at ${target}p is in; starting without waiting for the slower addons")
+            StartTimeline.mark("HdHub or PlavioHD has ${target}p; starting without waiting for the others")
         } else if (!everyone.isCompleted && good.isCompleted) {
-            StartTimeline.mark("a good web stream is in; up to ${FIRST_GOOD_GRACE_MS} ms more for one at ${target}p")
-            withTimeoutOrNull(FIRST_GOOD_GRACE_MS) {
+            // 4K: PlavioHD takes a few seconds to answer, and its 4K comes before PenguPlay's.
+            val grace = if (target >= 2160) FOUR_K_GRACE_MS else FIRST_GOOD_GRACE_MS
+            StartTimeline.mark("a good web stream is in; up to $grace ms more for HdHub or PlavioHD at ${target}p")
+            withTimeoutOrNull(grace) {
                 kotlinx.coroutines.selects.select<Unit> {
                     everyone.onAwait { }
                     best.onAwait { }
@@ -1293,6 +1298,7 @@ class PlayerViewModel(
         private const val STREAM_LIST_PATIENCE_MS = 45_000L
         private const val NEXT_ADDONS_PATIENCE_MS = 60_000L
         private const val FIRST_GOOD_GRACE_MS = 1_500L
+        private const val FOUR_K_GRACE_MS = 5_000L
         private const val BASE_GRACE_MS = 300L
         private const val SLOWER_WAIT_MS = 10_000L
         private const val PICK_GRACE_MS = 700L

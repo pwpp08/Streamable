@@ -121,10 +121,6 @@ class MovieMobileFragment : Fragment() {
         appAdapter.submitList(listOfNotNull(
             movie.apply { itemType = AppAdapter.Type.MOVIE_MOBILE },
 
-            movie.takeIf { UserPreferences.torrentEnabled || StremioAddons.configured().isNotEmpty() }
-                ?.copy()
-                ?.apply { itemType = AppAdapter.Type.MOVIE_STREAMS_MOBILE },
-
             movie.takeIf { it.directors.isNotEmpty() }
                 ?.copy()
                 ?.apply { itemType = AppAdapter.Type.MOVIE_DIRECTORS_MOBILE },

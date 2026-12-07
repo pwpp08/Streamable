@@ -224,7 +224,7 @@
         <item>60</item>
     </string-array>
 
-    <string name="settings_category_torrent">Torrent</string>
+    <string name="settings_category_torrent">Titles</string>
     <string name="settings_torrent_title">Torrent sources (P2P)</string>
     <string name="settings_hide_obscure_title">Hide obscure titles</string>
     <string name="settings_hide_obscure_summary">Leave out entries with no poster and no ratings, which usually have no servers either.</string>

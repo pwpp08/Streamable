@@ -85,6 +85,12 @@ class NextUiModel {
     var isInPictureInPictureMode by mutableStateOf(false)
     var initialContentScale by mutableStateOf(VideoContentScale.AUTO)
     var gesturesEnabled by mutableStateOf(true)
+
+    /**
+     * How much the picture as shown must grow to fill the screen (pinch "Zoomed to fill"). Set by the host,
+     * which knows about bars baked into the video; null works it out from the video size alone.
+     */
+    var fillZoom: (() -> Float)? = null
     var seekIncrementMs by mutableStateOf(10_000L)
     var autoHideSeconds by mutableIntStateOf(4)
     var isTv by mutableStateOf(false)

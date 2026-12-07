@@ -87,7 +87,7 @@ class MoviesViewModel(database: AppDatabase) : ViewModel() {
 
             page = 1
 
-            _state.emit(State.SuccessLoading(movies, movies.isNotEmpty()))
+            _state.emit(State.SuccessLoading(com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(movies), movies.isNotEmpty()))
         } catch (e: Exception) {
             Log.e("MoviesViewModel", "getMovies: ", e)
             _state.emit(State.FailedLoading(e))
@@ -108,7 +108,7 @@ class MoviesViewModel(database: AppDatabase) : ViewModel() {
 
                 _state.emit(
                     State.SuccessLoading(
-                        movies = currentState.movies + movies,
+                        movies = com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(currentState.movies + movies),
                         hasMore = movies.isNotEmpty(),
                     )
                 )
