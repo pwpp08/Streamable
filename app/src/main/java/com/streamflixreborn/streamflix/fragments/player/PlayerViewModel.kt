@@ -152,6 +152,8 @@ class PlayerViewModel(
                 is Video.Type.Episode -> "${t.tvShow.title} S${t.season.number}E${t.number}"
             },
         )
+        // A subtitle delay set for the previous title would put this one out of sync.
+        com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs = 0
         loadSources()
         getSubtitles(videoType)
     }
@@ -1186,7 +1188,8 @@ class PlayerViewModel(
                 }.sortedWith(compareBy({ it.languageName }, { it.subDownloadsCnt }))
 
                 Log.d(TAG, "OpenSubtitles: ${subtitles.size} results")
-                _subtitleState.emit(SubtitleState.SuccessOpenSubtitles(subtitles))
+                synchronized(subtitleLock) { openSubtitles = subtitles }
+                emitOpenSubtitles()
             } catch (e: Exception) {
                 Log.e(TAG, "OpenSubtitles failed: ", e)
                 _subtitleState.emit(SubtitleState.FailedOpenSubtitles(e))
@@ -1223,10 +1226,79 @@ class PlayerViewModel(
         }
     }
 
+    private val subtitleLock = Any()
+    private var openSubtitles: List<OpenSubtitles.Subtitle>? = null
+    private var subtitleStream: com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream? = null
+    private var subtitleStreamKey: String? = null
+
+    /** The search results, best fit for the playing file first once that file is known. */
+    private suspend fun emitOpenSubtitles() {
+        val (list, stream) = synchronized(subtitleLock) { openSubtitles to subtitleStream }
+        list ?: return
+        if (stream == null) {
+            _subtitleState.emit(SubtitleState.SuccessOpenSubtitles(list, ranked = false))
+        } else {
+            _subtitleState.emit(
+                SubtitleState.SuccessOpenSubtitles(
+                    com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.rank(list, stream),
+                    ranked = true,
+                ),
+            )
+        }
+    }
+
+    /**
+     * The player knows what it is playing: the subtitles are ranked for this file. Direct files
+     * also get their OpenSubtitles hash looked up, which finds subtitles made for exactly this
+     * release, so they are in sync.
+     */
+    fun onStreamForSubtitles(url: String?, headers: Map<String, String>?, serverSrc: String?, fps: Float?) {
+        if (url.isNullOrBlank()) return
+        synchronized(subtitleLock) {
+            if (subtitleStreamKey == url) return
+            subtitleStreamKey = url
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val release = serverSrc?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(it) }
+                ?: com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(url)
+            val hashed = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.movieHash(url, headers)
+            var exact = emptyList<OpenSubtitles.Subtitle>()
+            if (hashed != null) {
+                val imdb = when (val t = videoType) {
+                    is Video.Type.Movie -> t.imdbId
+                    is Video.Type.Episode -> t.tvShow.imdbId
+                }?.removePrefix("tt")?.trimStart('0')
+                exact = runCatching {
+                    OpenSubtitles.search(
+                        subLanguageId = OpenSubtitles.subLanguageIds(UserPreferences.spokenLanguages),
+                        movieHash = hashed.first,
+                        movieByteSize = hashed.second,
+                    )
+                }.getOrDefault(emptyList()).filter {
+                    com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.isExact(it) &&
+                        (imdb.isNullOrEmpty() || it.idMovieImdb.isNullOrEmpty() || it.idMovieImdb.trimStart('0') == imdb ||
+                            it.seriesIMDBParent?.trimStart('0') == imdb)
+                }
+                Log.d(TAG, "subtitles: ${exact.size} made for this exact file")
+            }
+            synchronized(subtitleLock) {
+                if (subtitleStreamKey != url) return@launch
+                subtitleStream = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream(release, fps, hashed?.first, hashed?.second)
+                if (exact.isNotEmpty()) {
+                    val ids = exact.mapNotNull { it.idSubtitleFile }.toSet()
+                    openSubtitles = exact + openSubtitles.orEmpty().filter { it.idSubtitleFile !in ids }
+                }
+            }
+            emitOpenSubtitles()
+        }
+    }
+
     fun downloadSubtitle(subtitle: OpenSubtitles.Subtitle) = viewModelScope.launch(Dispatchers.IO) {
         _subtitleState.emit(SubtitleState.DownloadingOpenSubtitle)
         try {
-            val uri = OpenSubtitles.download(subtitle)
+            val fps = synchronized(subtitleLock) { subtitleStream?.fps }
+            val ratio = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.fpsRatio(subtitle.movieFPS, fps)
+            val uri = OpenSubtitles.download(subtitle, ratio)
             _subtitleState.emit(SubtitleState.SuccessDownloadingOpenSubtitle(subtitle, uri))
         } catch (e: Exception) {
             Log.e(TAG, "OpenSubtitles download failed: ", e)
@@ -1273,7 +1345,8 @@ class PlayerViewModel(
 
     sealed class SubtitleState {
         data object Loading : SubtitleState()
-        data class SuccessOpenSubtitles(val subtitles: List<OpenSubtitles.Subtitle>) : SubtitleState()
+        /** [ranked]: ordered for the playing file (see [onStreamForSubtitles]). */
+        data class SuccessOpenSubtitles(val subtitles: List<OpenSubtitles.Subtitle>, val ranked: Boolean = false) : SubtitleState()
         data class FailedOpenSubtitles(val error: Exception) : SubtitleState()
         data object DownloadingOpenSubtitle : SubtitleState()
         data class SuccessDownloadingOpenSubtitle(val subtitle: OpenSubtitles.Subtitle, val uri: Uri) : SubtitleState()

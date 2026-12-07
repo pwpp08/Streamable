@@ -216,6 +216,7 @@ object StremioAddons {
             var n = 2
             while (!used.add(name)) name = "$base #${n++}"
             val id = "addon:${d.url.hashCode()}"
+            releases[d.url] = d.label
             Video.Server(id = id, name = name, src = d.url).apply {
                 video = Video(
                     source = d.url,
@@ -489,6 +490,10 @@ object StremioAddons {
 
     /** Direct links keep their headers here, so a copied server object still plays. */
     private val videos = ConcurrentHashMap<String, Video>()
+    private val releases = ConcurrentHashMap<String, String>()
+
+    /** The release text an addon gave for a direct link (file name, source, size), for subtitle matching. */
+    fun releaseOf(url: String): String? = releases[url]
 
     fun register(id: String, video: Video) {
         videos[id] = video

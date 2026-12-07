@@ -130,6 +130,14 @@ class PlayerTvFragment : Fragment() {
     }
     private val autoSubtitleFetch = AutoSubtitleFetch()
 
+    /** Once the video track is known, the subtitle results are ranked for this file (release, frame rate, hash). */
+    private fun reportStreamForSubtitles(tracks: androidx.media3.common.Tracks) {
+        val video = currentVideo ?: return
+        val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0) ?: return
+        val fps = format.frameRate.takeIf { it > 0 }
+        viewModel.onStreamForSubtitles(video.source, video.headers, currentServer?.src, fps)
+    }
+
     /** Brings back the subtitle this movie / episode had last time, and remembers new choices. */
     private val subtitleRecall by lazy {
         com.streamflixreborn.streamflix.fragments.player.engine.SubtitleRecall(
@@ -456,7 +464,7 @@ class PlayerTvFragment : Fragment() {
                             PlayerViewModel.SubtitleState.Loading -> {}
                             is PlayerViewModel.SubtitleState.SuccessOpenSubtitles -> {
                                 binding.settings.openSubtitles = state.subtitles
-                                autoSubtitleFetch.onResults(state.subtitles)
+                                autoSubtitleFetch.onResults(state.subtitles, state.ranked)
                                 maybeFetchAutoSubtitle()
                             }
 
@@ -1311,6 +1319,7 @@ class PlayerTvFragment : Fragment() {
             reportSilentAudio(tracks)
             autoSubtitles?.onTracksChanged(tracks)
             if (::player.isInitialized) subtitleRecall.onTracksChanged(player, tracks)
+            reportStreamForSubtitles(tracks)
             autoSubtitleFetch.onTracks(
                 tracks,
                 textOff = ::player.isInitialized && !sideloadedSubtitles.isActive &&
