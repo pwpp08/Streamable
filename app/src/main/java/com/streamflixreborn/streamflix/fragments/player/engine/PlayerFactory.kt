@@ -27,6 +27,8 @@ object PlayerFactory {
 
     private const val TAG = "PlayerFactory"
     private const val MB = 1024 * 1024
+    private const val MIN_BUFFER_MB = 16
+    private const val MAX_BUFFER_MB = 160
     /** Used when the network gives no hint; the first segments correct it within seconds. */
     private const val DEFAULT_INITIAL_BITRATE = 20_000_000L
     private const val MIN_INITIAL_BITRATE = 12_000_000L
@@ -86,26 +88,42 @@ object PlayerFactory {
         else -> Profile.NORMAL
     }
 
-    /** ExoPlayer's buffer lives on the Java heap, so the byte cap follows the heap size. */
-    private fun targetBufferBytes(context: Context, profile: Profile): Int {
-        val heapMb = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.memoryClass ?: 192
-        return when (profile) {
-            Profile.LOW_MEMORY -> 48 * MB
-            Profile.NORMAL -> (heapMb * 0.3f).toInt().coerceIn(48, 128) * MB
-            Profile.LARGE -> (heapMb * 0.4f).toInt().coerceIn(48, 200) * MB
+    /**
+     * ExoPlayer's buffer lives on the Java heap, so the byte cap follows the heap size, whatever
+     * the profile. A 128 MB heap (the projector) gets about 32 MB: 20 s of a 30 Mbps file would
+     * be 75 MB, which is what ran it out of memory. A second player getting ready for a switch
+     * gets half, since both are in memory for a moment.
+     */
+    fun targetBufferBytes(heapMb: Int, profile: Profile, standby: Boolean = false): Int {
+        val share = when (profile) {
+            Profile.LOW_MEMORY -> 0.25f
+            Profile.NORMAL -> 0.3f
+            Profile.LARGE -> 0.4f
         }
+        val mb = (heapMb * share).toInt().coerceIn(MIN_BUFFER_MB, MAX_BUFFER_MB)
+        return (if (standby) (mb / 2).coerceAtLeast(MIN_BUFFER_MB) else mb) * MB
     }
 
-    fun buildLoadControl(context: Context, profile: Profile): DefaultLoadControl =
-        DefaultLoadControl.Builder()
+    private fun heapMb(context: Context): Int =
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.memoryClass ?: 192
+
+    /**
+     * The byte cap always wins over the time goals: on high bitrate files (HdHub, PlavioHD) the
+     * time goals alone would fill the heap. The back buffer counts against the same cap, so low
+     * memory devices keep none.
+     */
+    fun buildLoadControl(context: Context, profile: Profile, standby: Boolean = false): DefaultLoadControl {
+        val lowMemory = isLowMemoryDevice(context)
+        return DefaultLoadControl.Builder()
             .setBufferDurationsMs(profile.minBufferMs, profile.maxBufferMs, if (profile == Profile.LOW_MEMORY) 2_500 else 1_500, 8_000)
-            .setTargetBufferBytes(targetBufferBytes(context, profile))
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(20_000, true)
+            .setTargetBufferBytes(targetBufferBytes(heapMb(context), profile, standby))
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(if (lowMemory) 0 else 10_000, !lowMemory)
             .build()
+    }
 
     private fun loadControlFor(context: Context, profile: Profile, limit: PrepLimit?): LoadControl {
-        val normal = buildLoadControl(context, profile)
+        val normal = buildLoadControl(context, profile, standby = limit != null)
         return if (limit == null) normal else LimitedLoadControl(normal, limit)
     }
 
