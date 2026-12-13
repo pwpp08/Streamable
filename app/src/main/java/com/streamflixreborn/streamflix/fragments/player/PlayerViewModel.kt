@@ -770,6 +770,8 @@ class PlayerViewModel(
     /** [server] is playing fine; remember it for this title. */
     fun onPlaybackStarted(server: Video.Server) {
         if (firstPlayAt == 0L) firstPlayAt = SystemClock.elapsedRealtime()
+        // Later buffering must not keep saying "Starting ...".
+        loadingStep = null
         StartTimeline.finish("first picture on ${server.name}")
         activeServerId = server.id
         (videoType as? Video.Type.Episode)?.let { ep ->
@@ -1140,7 +1142,12 @@ class PlayerViewModel(
         if (!hasDefaultAlready && currentProviderLang != "es") {
             if (!(video.useServerSubtitleSetting && UserPreferences.serverAutoSubtitlesDisabled)) {
                 subtitles
-                    .firstOrNull { it.label.startsWith(UserPreferences.subtitleName ?: "") }
+                    // A subtitle service's file matched by title only is never pre-selected: the file's
+                    // own subtitles, or one picked for this release, are in sync.
+                    .firstOrNull {
+                        !com.streamflixreborn.streamflix.torrent.StremioSubtitles.isAddonLabel(it.label) &&
+                            it.label.startsWith(UserPreferences.subtitleName ?: "")
+                    }
                     ?.default = true
             }
         }

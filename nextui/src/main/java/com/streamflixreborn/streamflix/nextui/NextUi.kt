@@ -181,7 +181,27 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
     val upNextFocusRequester = remember { FocusRequester() }
     var isMiddleControlsFocused by remember { mutableStateOf(false) }
     var isUnlockFocused by remember { mutableStateOf(false) }
+    var rootSelfFocused by remember { mutableStateOf(false) }
+    var rootHasFocus by remember { mutableStateOf(false) }
     if (isTv) {
+        // Controls on screen but no cursor: the focused button was taken away (play turned into the
+        // spinner, a skip pill left). Give it back instead of waiting for the controls to hide.
+        LaunchedEffect(
+            rootSelfFocused,
+            rootHasFocus,
+            controlsVisibilityState.controlsVisible,
+            controlsVisibilityState.controlsLocked,
+            overlayView,
+            model.isLoading,
+            mediaPresentationState.isBuffering,
+        ) {
+            if (overlayView != null || !controlsVisibilityState.controlsVisible) return@LaunchedEffect
+            kotlinx.coroutines.delay(150)
+            if (rootHasFocus && !rootSelfFocused) return@LaunchedEffect
+            val target = if (controlsVisibilityState.controlsLocked) unlockFocusRequester else middleControlsFocusRequester
+            target.requestFocusUntilLanded(attempts = 10) { rootHasFocus && !rootSelfFocused }
+        }
+
         LaunchedEffect(
             controlsVisibilityState.controlsVisible,
             controlsVisibilityState.controlsLocked,
@@ -208,7 +228,11 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
         modifier = Modifier
             .fillMaxSize()
             .thenIf(condition = isTv) {
-                focusRequester(focusRequester = rootFocusRequester)
+                onFocusChanged {
+                    rootSelfFocused = it.isFocused
+                    rootHasFocus = it.hasFocus
+                }
+                    .focusRequester(focusRequester = rootFocusRequester)
                     .focusable()
                     .onPreviewKeyEvent { keyEvent ->
                         val hostTargetVisible = model.upNext != null || model.skipLabel != null

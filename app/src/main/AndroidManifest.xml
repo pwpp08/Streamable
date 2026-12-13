@@ -68,6 +68,7 @@
     </queries>
 
     <application
+        android:largeHeap="true"
         android:name=".StreamFlixApp"
         android:allowBackup="true"
         android:banner="@mipmap/ic_banner"

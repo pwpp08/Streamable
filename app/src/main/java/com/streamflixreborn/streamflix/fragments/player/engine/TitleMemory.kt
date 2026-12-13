@@ -132,6 +132,8 @@ class SubtitleRecall(
                 .build()
             is TitleMemory.Subtitle.File -> showFile(File(saved.path).toUri(), saved.label)
             is TitleMemory.Subtitle.Track -> {
+                // A remembered title-only subtitle would replace the file's own, which are in sync.
+                if (com.streamflixreborn.streamflix.torrent.StremioSubtitles.isAddonLabel(saved.label)) return
                 val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                 fun find(match: (androidx.media3.common.Format) -> Boolean) = groups.firstNotNullOfOrNull { g ->
                     (0 until g.length).firstOrNull { g.isTrackSupported(it) && match(g.getTrackFormat(it)) }?.let { g to it }

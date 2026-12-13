@@ -5,6 +5,7 @@
     <string name="player_settings_subtitle_offset_seconds_fine">%+.2f s</string>
 
     <!-- Seamless server failover -->
+    <string name="player_cannot_seek">%1$s cannot skip</string>
     <string name="player_switched_server">Switched to %1$s</string>
     <string name="player_preparing_server">Getting %1$s ready…</string>
     <string name="player_manual_server_failed">%1$s stopped working. Pick another server in Settings</string>

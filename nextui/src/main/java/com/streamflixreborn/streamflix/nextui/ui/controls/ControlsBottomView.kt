@@ -27,9 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
+import com.streamflixreborn.streamflix.nextui.components.thenIf
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -68,7 +67,6 @@ fun ControlsBottomView(
         WindowInsets.displayCutout,
     ).asPaddingValues()
     val isTv = LocalIsTv.current
-    val timeButtonFocusRequester = remember { FocusRequester() }
     var showRemainingTime by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
@@ -82,14 +80,13 @@ fun ControlsBottomView(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
-            modifier = Modifier
-                .focusProperties { onEnter = { timeButtonFocusRequester.requestFocus() } }
-                .focusGroup(),
+            modifier = Modifier.focusGroup(),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PlayerButton(
-                modifier = Modifier.focusRequester(focusRequester = timeButtonFocusRequester),
+                // With a remote this is only a read-out: the cursor skips it.
+                modifier = Modifier.thenIf(condition = isTv) { focusProperties { canFocus = false } },
                 onClick = { showRemainingTime = !showRemainingTime },
                 containerColor = PlayerButtonBlackAlpha,
                 contentPadding = PaddingValues(

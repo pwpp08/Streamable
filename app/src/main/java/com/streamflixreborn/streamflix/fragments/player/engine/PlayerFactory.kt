@@ -104,8 +104,9 @@ object PlayerFactory {
         return (if (standby) (mb / 2).coerceAtLeast(MIN_BUFFER_MB) else mb) * MB
     }
 
+    /** The app asks for the large heap (256 MB instead of 128 on the projector). */
     private fun heapMb(context: Context): Int =
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.memoryClass ?: 192
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.largeMemoryClass ?: 192
 
     /**
      * The byte cap always wins over the time goals: on high bitrate files (HdHub, PlavioHD) the
