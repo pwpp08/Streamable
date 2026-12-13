@@ -232,7 +232,8 @@ class PlayerMobileFragment : Fragment() {
         if (unseekableServerId == server.id) return false
         unseekableServerId = server.id
         Log.w("PlayerMobileFragment", "${server.name} cannot seek")
-        if (viewModel.isPinned(server) || unseekableSwitches >= 2) {
+        // With no other stream to go to, keep playing this one rather than starting it again.
+        if (viewModel.isPinned(server) || unseekableSwitches >= 2 || servers.size <= 1) {
             showPlayerMessage(getString(R.string.player_cannot_seek, server.name))
             return false
         }
