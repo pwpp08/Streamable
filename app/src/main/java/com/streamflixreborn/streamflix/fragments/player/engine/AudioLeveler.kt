@@ -131,9 +131,9 @@ class AudioLeveler(sampleRate: Int, private val channels: Int, warm: Warm? = nul
 
         /** Light, medium and strong. Strong squeezes the loud and quiet scenes to within a few dB. */
         val PRESETS = listOf(
-            Preset(thresholdDb = -28f, ratio = 3.5f, makeupDb = 11f),
-            Preset(thresholdDb = -32f, ratio = 6f, makeupDb = 16f),
-            Preset(thresholdDb = -38f, ratio = 12f, makeupDb = 24f),
+            Preset(thresholdDb = -32f, ratio = 5f, makeupDb = 15f),
+            Preset(thresholdDb = -38f, ratio = 10f, makeupDb = 22f),
+            Preset(thresholdDb = -42f, ratio = 20f, makeupDb = 30f),
         )
     }
 }
