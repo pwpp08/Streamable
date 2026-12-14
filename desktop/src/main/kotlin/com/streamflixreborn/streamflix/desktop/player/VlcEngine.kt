@@ -52,6 +52,7 @@ object VlcEngine {
             val extra = System.getProperty("streamflix.vlcargs")?.split(' ')?.filter { it.isNotBlank() }.orEmpty()
             MediaPlayerFactory(
                 *extra.toTypedArray(),
+                *levelingArgs(UserPreferences.audioLeveling).toTypedArray(),
                 "--no-video-title-show",
                 "--no-snapshot-preview",
                 "--no-osd",
@@ -67,6 +68,29 @@ object VlcEngine {
     }
 
     val available: Boolean get() = factory != null
+
+    /**
+     * Volume leveling through VLC's compressor: quiet speech is lifted and loud scenes held back.
+     * VLC's threshold stops at -30 dB, so the stronger levels lean on the ratio and the makeup gain.
+     */
+    fun levelingArgs(level: Int): List<String> {
+        val (threshold, ratio, makeup) = when (level) {
+            1 -> Triple(-24, 5, 12)
+            2 -> Triple(-28, 10, 18)
+            3 -> Triple(-30, 20, 24)
+            else -> return emptyList()
+        }
+        return listOf(
+            "--audio-filter=compressor",
+            "--compressor-rms-peak=0.2",
+            "--compressor-attack=25",
+            "--compressor-release=200",
+            "--compressor-threshold=$threshold",
+            "--compressor-ratio=$ratio",
+            "--compressor-knee=4.5",
+            "--compressor-makeup-gain=$makeup",
+        )
+    }
 
     /** Hardware decoding with copy-back into memory (4K in software is too slow). */
     val hwDecoder: String = System.getProperty("streamflix.hw") ?: when {

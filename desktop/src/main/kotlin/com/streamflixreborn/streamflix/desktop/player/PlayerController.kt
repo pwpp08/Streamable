@@ -157,11 +157,7 @@ class PlayerController(val request: PlayRequest) {
 
     private fun start() {
         resolving = scope.launch {
-            val titleId = when (type) {
-                is Video.Type.Movie -> type.id
-                is Video.Type.Episode -> type.id
-            }
-            val chosen = com.streamflixreborn.streamflix.torrent.TorrentChoice.take(titleId)
+            val chosen: Video.Server? = null
             val base = runCatching { Sources.servers(type) }.getOrElse {
                 if (chosen == null) {
                     error = "Couldn’t get servers: ${it.message}"
@@ -274,9 +270,61 @@ class PlayerController(val request: PlayRequest) {
             // Subtitles follow the setting: the preferred language if there is one, else off.
             val pref = UserPreferences.subtitleLanguage
             val subs = mp.subpictures().trackDescriptions().filter { it.id() >= 0 }
-            val match = if (pref.isBlank()) null else subs.firstOrNull { it.description().contains(pref, ignoreCase = true) }
-            mp.subpictures().setTrack(match?.id() ?: -1)
+            val match = pickSubtitle(subs.map { Track(it.id(), it.description()) }, pref)
+            mp.subpictures().setTrack(match?.id ?: -1)
             refreshTracks(mp)
+            // Nothing in that language with the file: look for subtitles made for this exact file.
+            if (pref.isNotBlank() && match == null) current?.video?.let { findExactSubtitle(mp, it, pref) }
+        }
+    }
+
+    /** A full subtitle track in [pref], not one that only covers foreign-language lines. */
+    private fun pickSubtitle(subs: List<Track>, pref: String): Track? {
+        if (pref.isBlank()) return null
+        val inLanguage = subs.filter { it.name.contains(pref, ignoreCase = true) }
+        return inLanguage.firstOrNull { !it.name.contains("forced", ignoreCase = true) } ?: inLanguage.firstOrNull()
+    }
+
+    /**
+     * Asks OpenSubtitles for subtitles matched to this file's fingerprint (its size and a checksum of
+     * its first and last 64 KB). Those were timed against the same file, so they are in sync.
+     * Only for direct files; streams cut into pieces have no single fingerprint.
+     */
+    private fun findExactSubtitle(mp: MediaPlayer, video: Video, pref: String) {
+        scope.launch {
+            val file = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    val iso = java.util.Locale.getAvailableLocales()
+                        .firstOrNull { it.getDisplayLanguage(java.util.Locale.ENGLISH).equals(pref, ignoreCase = true) }
+                        ?.language ?: return@runCatching null
+                    val languages = com.streamflixreborn.streamflix.utils.OpenSubtitles.subLanguageIds(listOf(iso)) ?: return@runCatching null
+                    val match = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch
+                    val hashed = match.movieHash(video.source, video.headers) ?: return@runCatching null
+                    val imdb = when (val t = type) {
+                        is Video.Type.Movie -> t.imdbId
+                        is Video.Type.Episode -> t.tvShow.imdbId
+                    }?.removePrefix("tt")?.trimStart('0')
+                    val exact = com.streamflixreborn.streamflix.utils.OpenSubtitles.search(
+                        subLanguageId = languages,
+                        movieHash = hashed.first,
+                        movieByteSize = hashed.second,
+                    ).filter {
+                        // A fingerprint can also match other titles' entries: keep the ones for this title.
+                        match.isExact(it) && (imdb.isNullOrEmpty() || it.idMovieImdb.isNullOrEmpty() ||
+                            it.idMovieImdb.trimStart('0') == imdb || it.seriesIMDBParent?.trimStart('0') == imdb)
+                    }
+                    Log.i("Player", "subtitles: ${exact.size} made for this exact file")
+                    val best = exact.firstOrNull() ?: return@runCatching null
+                    val uri = com.streamflixreborn.streamflix.utils.OpenSubtitles.download(best)
+                    runCatching { java.io.File(java.net.URI(uri.toString())) }.getOrNull()?.takeIf { it.isFile }
+                }.onFailure { Log.w("Player", "exact subtitles: ${it.message}") }.getOrNull()
+            } ?: return@launch
+            if (player !== mp || current?.video?.source != video.source) return@launch
+            mp.submit {
+                mp.subpictures().setSubTitleFile(file)
+                Thread.sleep(500)
+                refreshTracks(mp)
+            }
         }
     }
 

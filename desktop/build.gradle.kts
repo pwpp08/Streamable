@@ -8,7 +8,7 @@ plugins {
     id("org.jetbrains.compose") version "1.12.2"
 }
 
-val appVersion = "1.1.9"
+val appVersion = "1.1.10"
 
 kotlin {
     jvmToolchain(17)
@@ -62,6 +62,10 @@ val syncSharedSources by tasks.registering(Sync::class) {
             "utils/ArtworkRequestHeaders.kt",
             "utils/health/HlsPlaylistParser.kt",
             "utils/health/ServerHealth.kt",
+            "utils/ShowDedupe.kt",
+            "utils/OpenSubtitles.kt",
+            "utils/LanguageMatcher.kt",
+            "fragments/player/engine/SubtitleMatch.kt",
         )
         // These capture streams from inside an Android WebView; desktop has stand-ins.
         exclude(

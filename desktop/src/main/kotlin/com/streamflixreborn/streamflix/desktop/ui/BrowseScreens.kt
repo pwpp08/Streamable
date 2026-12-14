@@ -82,7 +82,11 @@ fun PagedPosterGrid(
         loading = true
         val result = runCatching { load(page + 1) }
         result.onSuccess { list ->
-            val fresh = list.mapNotNull { it.posterInfo() }.filter { p -> posters.none { it.id == p.id && it.isTv == p.isTv } }
+            // One card per title: TMDb sometimes lists a film twice under two ids (same title and year).
+            fun twin(a: PosterInfo, b: PosterInfo) = a.isTv == b.isTv && (a.id == b.id ||
+                (a.year != null && a.year == b.year && a.title.lowercase().filter(Char::isLetterOrDigit) == b.title.lowercase().filter(Char::isLetterOrDigit)))
+            val fresh = mutableListOf<PosterInfo>()
+            list.mapNotNull { it.posterInfo() }.forEach { p -> if (posters.none { twin(it, p) } && fresh.none { twin(it, p) }) fresh += p }
             if (fresh.isEmpty()) ended = true
             posters += fresh
             page++

@@ -89,6 +89,13 @@ fun SettingsScreen(onThemeChanged: () -> Unit) {
                 SettingRow("Play the next episode automatically") {
                     Switch(UserPreferences.autoplayNext, { UserPreferences.autoplayNext = it })
                 }
+                var leveling by remember { mutableStateOf(UserPreferences.audioLeveling) }
+                SettingRow("Volume leveling", "Lifts quiet speech and tames loud scenes. Takes effect after restarting the app.") {
+                    ConnectedToggle(listOf(0, 1, 2, 3), leveling, { listOf("Off", "Light", "Medium", "Strong")[it] }) {
+                        leveling = it
+                        UserPreferences.audioLeveling = it
+                    }
+                }
                 var subLang by remember { mutableStateOf(UserPreferences.subtitleLanguage) }
                 SettingRow("Subtitles", "Switched on automatically when a server offers this language.") {
                     var open by remember { mutableStateOf(false) }
@@ -124,18 +131,6 @@ fun SettingsScreen(onThemeChanged: () -> Unit) {
                 var key by remember { mutableStateOf(UserPreferences.tmdbApiKey) }
                 SettingRow("TMDB API key", "Leave empty to use the built-in key.") {
                     OutlinedTextField(key, { key = it; UserPreferences.tmdbApiKey = it.trim() }, singleLine = true, modifier = Modifier.width(320.dp))
-                }
-                SettingRow(
-                    "Torrent servers",
-                    if (com.streamflixreborn.streamflix.desktop.player.TorrentSupport.available)
-                        "Free 1080p for almost every title. Slower to start, and your IP address is shared with other peers while playing."
-                    else "Not available on this computer.",
-                ) {
-                    Switch(
-                        UserPreferences.torrentEnabled && com.streamflixreborn.streamflix.desktop.player.TorrentSupport.available,
-                        { UserPreferences.torrentEnabled = it },
-                        enabled = com.streamflixreborn.streamflix.desktop.player.TorrentSupport.available,
-                    )
                 }
                 SettingRow("Hide obscure titles", "Hides entries with no poster and no votes (clips, stubs). Takes effect on the next load.") {
                     var hide by remember { mutableStateOf(UserPreferences.hideObscureTitles) }

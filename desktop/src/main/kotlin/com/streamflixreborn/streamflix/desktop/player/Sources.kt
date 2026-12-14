@@ -118,7 +118,8 @@ object Sources {
         }
         // Not cancelled: a slow addon keeps going and its answer is ready the next time.
         Log.i(TAG, "addons: ${collected.joinToString { "${it.addon} ${it.streams.size}" }}")
-        return collected.flatMap { addons.toServers(it.addon, it.streams, torrents) }
+        // The viewer's order, as on the phone: HdHub, PlavioHD, other addons, PenguPlay last.
+        return collected.sortedBy { addons.priority(it.addon) }.flatMap { addons.toServers(it.addon, it.streams, torrents) }
     }
 
     private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
@@ -158,6 +159,12 @@ object Sources {
     fun eligible(source: Source): Boolean =
         source.state is Source.State.Ready && (source.height ?: UserPreferences.MIN_RESOLUTION) >= UserPreferences.MIN_RESOLUTION
 
+    /** HdHub 0, PlavioHD 1, other addons 2, PenguPlay 3, the provider's own servers after them. */
+    fun priority(source: Source): Int {
+        val addons = com.streamflixreborn.streamflix.torrent.StremioAddons
+        return if (addons.isAddonServer(source.server)) addons.priority(source.server.name) else 5
+    }
+
     fun rank(sources: List<Source>): List<Source> {
         val cap = UserPreferences.START_RESOLUTION
         // Torrents take longer to start, so web servers that may be 1080p go first and torrents
@@ -165,6 +172,7 @@ object Sources {
         return sources.filter(::eligible).sortedWith(
             compareBy<Source> { TorrentSpec.isTorrentUri(it.video?.source) }
                 .thenByDescending { s -> s.height?.let { minOf(it, cap) } ?: (UserPreferences.MIN_RESOLUTION - 1) }
+                .thenBy(::priority)
                 .thenBy { it.order },
         )
     }
@@ -204,7 +212,9 @@ object Sources {
                     if (eligible(source) && !torrent) {
                         if (firstReadyAt == 0L) firstReadyAt = System.currentTimeMillis()
                         val h = source.height
-                        if (h != null && h >= cap) firstPick.complete(source)
+                        // Only HdHub or PlavioHD at the start quality starts at once; anything else waits
+                        // the few seconds in case one of them answers.
+                        if (h != null && h >= cap && priority(source) <= 1) firstPick.complete(source)
                     } else if (torrent) {
                         Unit
                     } else if (state is Source.State.Ready) {

@@ -6,6 +6,14 @@ StreamFlix for Windows and macOS: the phone app's sources and look on a big scre
 
 VLC is built in; nothing else to install.
 
+**New in 1.1.10**
+- 🧲 Torrents are gone, as on the phone and projector: Play only uses web streams.
+- 🥇 HdHub is tried first, then PlavioHD, then the others, with PenguPlay last.
+- 🗂️ The same film no longer shows up twice in the poster grids.
+- 💬 When the file has no subtitles in your language, subtitles made for that exact file are fetched, so they stay in sync.
+- 💬 A full subtitle track is picked over one that only covers foreign-language lines.
+- 🔊 Settings → Playback → Volume leveling (Off, Light, Medium, Strong) lifts quiet speech and tames loud scenes.
+
 **New in 1.1.9**
 - The phone app's new start (1.0.52 to 1.0.57): PlavioHD (real 4K and 1080p) and HdHub are built in, the addons are asked next to the other servers and playback goes ahead as soon as good web streams are in, instead of waiting for the slowest addon.
 - No more 30 s wait before the addons are asked when the IMDb lookup hangs; addon details are kept between launches.

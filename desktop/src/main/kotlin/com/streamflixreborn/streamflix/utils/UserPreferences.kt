@@ -90,10 +90,15 @@ object UserPreferences {
         get() = get("TMDB_API_KEY").orEmpty()
         set(value) = set("TMDB_API_KEY", value.ifBlank { null })
 
-    /** Torrent servers; they share the IP address with other peers while playing. */
+    /** Torrents were removed (as on the phone and projector); kept so the shared code still reads it. */
     var torrentEnabled: Boolean
-        get() = bool("TORRENT_ENABLED", true)
-        set(value) = set("TORRENT_ENABLED", value.toString())
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) = Unit
+
+    /** Volume leveling: 0 off, 1 light, 2 medium, 3 strong. Read when the player engine starts. */
+    var audioLeveling: Int
+        get() = get("AUDIO_LEVELING")?.toIntOrNull()?.coerceIn(0, 3) ?: 0
+        set(value) = set("AUDIO_LEVELING", value.coerceIn(0, 3).toString())
 
     /** Hides TMDb entries with no poster and no votes (stubs, clips and the like). */
     var hideObscureTitles: Boolean
