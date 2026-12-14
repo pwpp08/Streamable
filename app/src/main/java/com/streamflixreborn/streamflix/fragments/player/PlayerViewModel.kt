@@ -152,6 +152,8 @@ class PlayerViewModel(
                 is Video.Type.Episode -> "${t.tvShow.title} S${t.season.number}E${t.number}"
             },
         )
+        // A subtitle delay set for the previous title would put this one out of sync.
+        com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs = 0
         loadSources()
         getSubtitles(videoType)
     }
@@ -280,7 +282,9 @@ class PlayerViewModel(
             UserPreferences.spokenLanguages,
             keepAllLanguages = filter.languages.isNotEmpty(),
         )
+        // HdHub, then PlavioHD, then the rest, PenguPlay last; within each the saved sort.
         val sorted = catalog.sort(tidy, filter.sort)
+            .sortedBy { com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.addon) }
         // The next episode continues on the stream group the previous one played (Stremio's bingeGroup).
         val group = (type as? Video.Type.Episode)?.let { bingeGroups[it.tvShow.id] }
         return if (group.isNullOrEmpty()) sorted else sorted.sortedBy { if (it.group == group) 0 else 1 }
@@ -329,7 +333,8 @@ class PlayerViewModel(
                     collected += offer
                     val usable = ordered(listOf(offer), torrents, filter, type).filter(::isGood)
                     if (usable.isNotEmpty()) good.complete(Unit)
-                    if (usable.any { it.resolution == target }) best.complete(Unit)
+                    // Only HdHub or PlavioHD at the wanted quality starts at once; PenguPlay's is the fallback.
+                    if (usable.any { it.resolution == target && com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.addon) <= 1 }) best.complete(Unit)
                 }
             }
         }
@@ -340,10 +345,12 @@ class PlayerViewModel(
             }
         }
         if (best.isCompleted) {
-            StartTimeline.mark("a web stream at ${target}p is in; starting without waiting for the slower addons")
+            StartTimeline.mark("HdHub or PlavioHD has ${target}p; starting without waiting for the others")
         } else if (!everyone.isCompleted && good.isCompleted) {
-            StartTimeline.mark("a good web stream is in; up to ${FIRST_GOOD_GRACE_MS} ms more for one at ${target}p")
-            withTimeoutOrNull(FIRST_GOOD_GRACE_MS) {
+            // 4K: PlavioHD takes a few seconds to answer, and its 4K comes before PenguPlay's.
+            val grace = if (target >= 2160) FOUR_K_GRACE_MS else FIRST_GOOD_GRACE_MS
+            StartTimeline.mark("a good web stream is in; up to $grace ms more for HdHub or PlavioHD at ${target}p")
+            withTimeoutOrNull(grace) {
                 kotlinx.coroutines.selects.select<Unit> {
                     everyone.onAwait { }
                     best.onAwait { }
@@ -763,6 +770,8 @@ class PlayerViewModel(
     /** [server] is playing fine; remember it for this title. */
     fun onPlaybackStarted(server: Video.Server) {
         if (firstPlayAt == 0L) firstPlayAt = SystemClock.elapsedRealtime()
+        // Later buffering must not keep saying "Starting ...".
+        loadingStep = null
         StartTimeline.finish("first picture on ${server.name}")
         activeServerId = server.id
         (videoType as? Video.Type.Episode)?.let { ep ->
@@ -1133,7 +1142,12 @@ class PlayerViewModel(
         if (!hasDefaultAlready && currentProviderLang != "es") {
             if (!(video.useServerSubtitleSetting && UserPreferences.serverAutoSubtitlesDisabled)) {
                 subtitles
-                    .firstOrNull { it.label.startsWith(UserPreferences.subtitleName ?: "") }
+                    // A subtitle service's file matched by title only is never pre-selected: the file's
+                    // own subtitles, or one picked for this release, are in sync.
+                    .firstOrNull {
+                        !com.streamflixreborn.streamflix.torrent.StremioSubtitles.isAddonLabel(it.label) &&
+                            it.label.startsWith(UserPreferences.subtitleName ?: "")
+                    }
                     ?.default = true
             }
         }
@@ -1181,7 +1195,8 @@ class PlayerViewModel(
                 }.sortedWith(compareBy({ it.languageName }, { it.subDownloadsCnt }))
 
                 Log.d(TAG, "OpenSubtitles: ${subtitles.size} results")
-                _subtitleState.emit(SubtitleState.SuccessOpenSubtitles(subtitles))
+                synchronized(subtitleLock) { openSubtitles = subtitles }
+                emitOpenSubtitles()
             } catch (e: Exception) {
                 Log.e(TAG, "OpenSubtitles failed: ", e)
                 _subtitleState.emit(SubtitleState.FailedOpenSubtitles(e))
@@ -1218,10 +1233,79 @@ class PlayerViewModel(
         }
     }
 
+    private val subtitleLock = Any()
+    private var openSubtitles: List<OpenSubtitles.Subtitle>? = null
+    private var subtitleStream: com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream? = null
+    private var subtitleStreamKey: String? = null
+
+    /** The search results, best fit for the playing file first once that file is known. */
+    private suspend fun emitOpenSubtitles() {
+        val (list, stream) = synchronized(subtitleLock) { openSubtitles to subtitleStream }
+        list ?: return
+        if (stream == null) {
+            _subtitleState.emit(SubtitleState.SuccessOpenSubtitles(list, ranked = false))
+        } else {
+            _subtitleState.emit(
+                SubtitleState.SuccessOpenSubtitles(
+                    com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.rank(list, stream),
+                    ranked = true,
+                ),
+            )
+        }
+    }
+
+    /**
+     * The player knows what it is playing: the subtitles are ranked for this file. Direct files
+     * also get their OpenSubtitles hash looked up, which finds subtitles made for exactly this
+     * release, so they are in sync.
+     */
+    fun onStreamForSubtitles(url: String?, headers: Map<String, String>?, serverSrc: String?, fps: Float?) {
+        if (url.isNullOrBlank()) return
+        synchronized(subtitleLock) {
+            if (subtitleStreamKey == url) return
+            subtitleStreamKey = url
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val release = serverSrc?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(it) }
+                ?: com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(url)
+            val hashed = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.movieHash(url, headers)
+            var exact = emptyList<OpenSubtitles.Subtitle>()
+            if (hashed != null) {
+                val imdb = when (val t = videoType) {
+                    is Video.Type.Movie -> t.imdbId
+                    is Video.Type.Episode -> t.tvShow.imdbId
+                }?.removePrefix("tt")?.trimStart('0')
+                exact = runCatching {
+                    OpenSubtitles.search(
+                        subLanguageId = OpenSubtitles.subLanguageIds(UserPreferences.spokenLanguages),
+                        movieHash = hashed.first,
+                        movieByteSize = hashed.second,
+                    )
+                }.getOrDefault(emptyList()).filter {
+                    com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.isExact(it) &&
+                        (imdb.isNullOrEmpty() || it.idMovieImdb.isNullOrEmpty() || it.idMovieImdb.trimStart('0') == imdb ||
+                            it.seriesIMDBParent?.trimStart('0') == imdb)
+                }
+                Log.d(TAG, "subtitles: ${exact.size} made for this exact file")
+            }
+            synchronized(subtitleLock) {
+                if (subtitleStreamKey != url) return@launch
+                subtitleStream = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream(release, fps, hashed?.first, hashed?.second)
+                if (exact.isNotEmpty()) {
+                    val ids = exact.mapNotNull { it.idSubtitleFile }.toSet()
+                    openSubtitles = exact + openSubtitles.orEmpty().filter { it.idSubtitleFile !in ids }
+                }
+            }
+            emitOpenSubtitles()
+        }
+    }
+
     fun downloadSubtitle(subtitle: OpenSubtitles.Subtitle) = viewModelScope.launch(Dispatchers.IO) {
         _subtitleState.emit(SubtitleState.DownloadingOpenSubtitle)
         try {
-            val uri = OpenSubtitles.download(subtitle)
+            val fps = synchronized(subtitleLock) { subtitleStream?.fps }
+            val ratio = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.fpsRatio(subtitle.movieFPS, fps)
+            val uri = OpenSubtitles.download(subtitle, ratio)
             _subtitleState.emit(SubtitleState.SuccessDownloadingOpenSubtitle(subtitle, uri))
         } catch (e: Exception) {
             Log.e(TAG, "OpenSubtitles download failed: ", e)
@@ -1268,7 +1352,8 @@ class PlayerViewModel(
 
     sealed class SubtitleState {
         data object Loading : SubtitleState()
-        data class SuccessOpenSubtitles(val subtitles: List<OpenSubtitles.Subtitle>) : SubtitleState()
+        /** [ranked]: ordered for the playing file (see [onStreamForSubtitles]). */
+        data class SuccessOpenSubtitles(val subtitles: List<OpenSubtitles.Subtitle>, val ranked: Boolean = false) : SubtitleState()
         data class FailedOpenSubtitles(val error: Exception) : SubtitleState()
         data object DownloadingOpenSubtitle : SubtitleState()
         data class SuccessDownloadingOpenSubtitle(val subtitle: OpenSubtitles.Subtitle, val uri: Uri) : SubtitleState()
@@ -1293,6 +1378,7 @@ class PlayerViewModel(
         private const val STREAM_LIST_PATIENCE_MS = 45_000L
         private const val NEXT_ADDONS_PATIENCE_MS = 60_000L
         private const val FIRST_GOOD_GRACE_MS = 1_500L
+        private const val FOUR_K_GRACE_MS = 5_000L
         private const val BASE_GRACE_MS = 300L
         private const val SLOWER_WAIT_MS = 10_000L
         private const val PICK_GRACE_MS = 700L

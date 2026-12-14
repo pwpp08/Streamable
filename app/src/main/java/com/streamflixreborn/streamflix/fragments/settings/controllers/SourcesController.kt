@@ -27,7 +27,6 @@ class SourcesController(
     override fun bind() {
         host.onClick(KEY_PROVIDERS) { host.navigate(R.id.providers) }
         host.onClick(KEY_HEALTH) { host.navigate(R.id.provider_health) }
-        host.bindSwitch(KEY_TORRENT, { UserPreferences.torrentEnabled }) { UserPreferences.torrentEnabled = it }
         host.bindSwitch(KEY_HIDE_OBSCURE, { UserPreferences.hideObscureTitles }) { UserPreferences.hideObscureTitles = it }
         bindDoh()
         bindAddons()
@@ -51,7 +50,6 @@ class SourcesController(
             value = UserPreferences.dohProviderUrl
             summary = entry
         }
-        host.refreshSwitch(KEY_TORRENT) { UserPreferences.torrentEnabled }
         host.refreshSwitch(KEY_HIDE_OBSCURE) { UserPreferences.hideObscureTitles }
         refreshAddons()
         host.refreshSwitch(KEY_ENABLE_TMDB) { UserPreferences.enableTmdb }

@@ -88,7 +88,7 @@ class TvShowsViewModel(database: AppDatabase) : ViewModel() {
 
             page = 1
 
-            _state.emit(State.SuccessLoading(tvShows, tvShows.isNotEmpty()))
+            _state.emit(State.SuccessLoading(com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(tvShows), tvShows.isNotEmpty()))
         } catch (e: Exception) {
             Log.e("TvShowsViewModel", "getTvShows: ", e)
             _state.emit(State.FailedLoading(e))
@@ -109,7 +109,7 @@ class TvShowsViewModel(database: AppDatabase) : ViewModel() {
 
                 _state.emit(
                     State.SuccessLoading(
-                        tvShows = currentState.tvShows + tvShows,
+                        tvShows = com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(currentState.tvShows + tvShows),
                         hasMore = tvShows.isNotEmpty(),
                     )
                 )

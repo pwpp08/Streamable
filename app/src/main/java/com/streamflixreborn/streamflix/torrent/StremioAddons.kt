@@ -216,6 +216,7 @@ object StremioAddons {
             var n = 2
             while (!used.add(name)) name = "$base #${n++}"
             val id = "addon:${d.url.hashCode()}"
+            releases[d.url] = d.label
             Video.Server(id = id, name = name, src = d.url).apply {
                 video = Video(
                     source = d.url,
@@ -489,6 +490,10 @@ object StremioAddons {
 
     /** Direct links keep their headers here, so a copied server object still plays. */
     private val videos = ConcurrentHashMap<String, Video>()
+    private val releases = ConcurrentHashMap<String, String>()
+
+    /** The release text an addon gave for a direct link (file name, source, size), for subtitle matching. */
+    fun releaseOf(url: String): String? = releases[url]
 
     fun register(id: String, video: Video) {
         videos[id] = video
@@ -545,6 +550,20 @@ object StremioAddons {
     private const val LIST_PATIENCE_MS = 25_000L
 
     fun isAddonServer(server: Video.Server) = server.id.startsWith("addon:")
+
+    /**
+     * The viewer's order of sources (2026-12-07): HdHub first, PlavioHD second, any other addon next,
+     * PenguPlay last (its 4K is the fallback). Works on addon and server names.
+     */
+    fun priority(name: String): Int {
+        val n = name.lowercase()
+        return when {
+            "hdhub" in n -> 0
+            "plavio" in n -> 1
+            "pengu" in n -> 3
+            else -> 2
+        }
+    }
 
     fun videoFor(server: Video.Server): Video = server.video ?: videos[server.id] ?: Video(source = server.src)
 

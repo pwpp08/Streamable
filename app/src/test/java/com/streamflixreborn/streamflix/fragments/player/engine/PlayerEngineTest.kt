@@ -112,4 +112,13 @@ class PlayerEngineTest {
         assertNull(QualityMemory.decode("garbage", now))
         assertNull(QualityMemory.decode(null, now))
     }
+
+    @Test
+    fun `buffer cap follows the heap so big files cannot fill it`() {
+        val mb = 1024 * 1024
+        assertEquals(32 * mb, PlayerFactory.targetBufferBytes(128, PlayerFactory.Profile.LOW_MEMORY))
+        assertEquals(51 * mb, PlayerFactory.targetBufferBytes(128, PlayerFactory.Profile.LARGE))
+        assertEquals(16 * mb, PlayerFactory.targetBufferBytes(128, PlayerFactory.Profile.LOW_MEMORY, standby = true))
+        assertEquals(153 * mb, PlayerFactory.targetBufferBytes(512, PlayerFactory.Profile.NORMAL))
+    }
 }

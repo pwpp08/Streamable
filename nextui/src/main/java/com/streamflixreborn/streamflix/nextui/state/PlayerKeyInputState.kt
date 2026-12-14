@@ -109,6 +109,8 @@ internal class PlayerKeyInputState(
         }
 
         fun seekBy(deltaMs: Long) {
+            // Seeking a stream without an index would restart it from the beginning.
+            if (!player.isCurrentMediaItemSeekable) return
             val duration = player.duration
             val target = (player.currentPosition + deltaMs).coerceAtLeast(minimumValue = 0)
             player.seekTo(

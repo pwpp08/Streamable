@@ -1020,10 +1020,7 @@ class MovieViewHolder(
             bindUnreleased(this, binding.btnMovieFavorite)
             if (isUnreleased()) return@apply
             setOnClickListener {
-                // Stremio-style: a film not started yet opens the stream list; resuming plays at once
-                // on the source it played last time.
-                val resuming = (movie.watchHistory?.lastPlaybackPositionMillis ?: 0L) > 0L
-                if (!resuming && scrollToStreams()) return@setOnClickListener
+                // Straight into the player: it picks the stream (HdHub, then PlavioHD, PenguPlay as fallback).
                 checkProviderAndRun {
                     findNavController().navigate(MovieMobileFragmentDirections.actionMovieToPlayer(
                         id = movie.id,
@@ -1049,11 +1046,6 @@ class MovieViewHolder(
                 if (canPlayOnTv) {
                     add(DetailsUi.MenuAction(context.getString(R.string.sync_play_on_tv)) {
                         activity?.let { PlayOnTv.play(it, movie) }
-                    })
-                }
-                activity?.let { host ->
-                    add(DetailsUi.MenuAction(context.getString(R.string.torrents_menu)) {
-                        com.streamflixreborn.streamflix.fragments.torrents.TorrentPickerSheet.show(host, movie)
                     })
                 }
                 add(DetailsUi.MenuAction(context.getString(R.string.details_more_options)) {
@@ -1127,22 +1119,6 @@ class MovieViewHolder(
             binding.btnMovieFavorite,
             binding.btnMovieWatched,
         )
-    }
-
-    /** Scrolls the film page so the stream list sits at the top. False when the page has no stream list. */
-    private fun scrollToStreams(): Boolean {
-        val rv = itemView.parent as? RecyclerView ?: return false
-        val adapter = rv.adapter ?: return false
-        val target = (0 until adapter.itemCount).firstOrNull {
-            adapter.getItemViewType(it) == AppAdapter.Type.MOVIE_STREAMS_MOBILE.ordinal
-        } ?: return false
-        val lm = rv.layoutManager ?: return false
-        val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(rv.context) {
-            override fun getVerticalSnapPreference() = SNAP_TO_START
-        }
-        scroller.targetPosition = target
-        lm.startSmoothScroll(scroller)
-        return true
     }
 
     private fun displayCastMobile(binding: ContentMovieCastMobileBinding) {

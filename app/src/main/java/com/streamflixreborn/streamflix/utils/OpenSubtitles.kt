@@ -25,8 +25,10 @@ object OpenSubtitles {
 
     private val service = Service.build()
 
+    /** [fpsRatio]: subtitle fps / video fps, when the file was made for a PAL speed-up (SRT only). */
     suspend fun download(
         subtitle: Subtitle,
+        fpsRatio: Double? = null,
     ): Uri = withContext(Dispatchers.IO) {
         val zip = File.createTempFile(
             "${File(subtitle.subFileName).nameWithoutExtension}-",
@@ -56,6 +58,14 @@ object OpenSubtitles {
 
         zip.delete()
 
+        if (fpsRatio != null && subtitle.subFormat.equals("srt", ignoreCase = true)) {
+            runCatching {
+                subtitleFile.writeText(
+                    com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.rescaleSrt(subtitleFile.readText(), fpsRatio),
+                )
+            }
+        }
+
         subtitleFile.toUri()
     }
 
@@ -65,6 +75,8 @@ object OpenSubtitles {
         season: Int? = null,
         episode: Int? = null,
         subLanguageId: String? = null,
+        movieHash: String? = null,
+        movieByteSize: Long? = null,
     ): List<Subtitle> {
         // The REST API rejects comma-separated language lists (HTTP 400), so query each language
         // separately, in parallel, and merge in the caller's language order.
@@ -72,12 +84,12 @@ object OpenSubtitles {
         if (languages.size > 1) {
             return kotlinx.coroutines.coroutineScope {
                 languages
-                    .map { lang -> async { runCatching { searchOne(imdbId, query, season, episode, lang) }.getOrDefault(emptyList()) } }
+                    .map { lang -> async { runCatching { searchOne(imdbId, query, season, episode, lang, movieHash, movieByteSize) }.getOrDefault(emptyList()) } }
                     .awaitAll()
                     .flatten()
             }
         }
-        return searchOne(imdbId, query, season, episode, languages.firstOrNull())
+        return searchOne(imdbId, query, season, episode, languages.firstOrNull(), movieHash, movieByteSize)
     }
 
     private suspend fun searchOne(
@@ -86,11 +98,15 @@ object OpenSubtitles {
         season: Int?,
         episode: Int?,
         subLanguageId: String?,
+        movieHash: String? = null,
+        movieByteSize: Long? = null,
     ): List<Subtitle> {
         // The REST API expects its path parameters in alphabetical order.
         val params = linkedMapOf(
             Params.Key.EPISODE to episode?.toString(),
             Params.Key.IMDB_ID to imdbId,
+            Params.Key.MOVIE_BYTE_SIZE to movieByteSize?.toString(),
+            Params.Key.MOVIE_HASH to movieHash,
             Params.Key.QUERY to query?.lowercase(),
             Params.Key.SEASON to season?.toString(),
             Params.Key.SUB_LANGUAGE_ID to subLanguageId?.takeIf { it.isNotBlank() },
@@ -133,6 +149,8 @@ object OpenSubtitles {
 
         object Key {
             const val IMDB_ID = "imdbid"
+            const val MOVIE_BYTE_SIZE = "moviebytesize"
+            const val MOVIE_HASH = "moviehash"
             const val QUERY = "query"
             const val EPISODE = "episode"
             const val SEASON = "season"

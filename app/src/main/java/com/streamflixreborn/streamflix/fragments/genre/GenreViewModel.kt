@@ -114,7 +114,7 @@ class GenreViewModel(private val id: String, database: AppDatabase) : ViewModel(
 
             page = 1
 
-            _state.emit(State.SuccessLoading(genre, true))
+            _state.emit(State.SuccessLoading(genre.copy(shows = com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(genre.shows)), true))
         } catch (e: Exception) {
             Log.e("GenreViewModel", "getGenre: ", e)
             _state.emit(State.FailedLoading(e))
@@ -139,7 +139,7 @@ class GenreViewModel(private val id: String, database: AppDatabase) : ViewModel(
                             id = genre.id,
                             name = genre.name,
 
-                            shows = currentState.genre.shows + genre.shows,
+                            shows = com.streamflixreborn.streamflix.utils.ShowDedupe.distinct(currentState.genre.shows + genre.shows),
                         ),
                         hasMore = genre.shows.isNotEmpty(),
                     )

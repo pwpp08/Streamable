@@ -129,6 +129,15 @@ class PlayerTvFragment : Fragment() {
         )
     }
     private val autoSubtitleFetch = AutoSubtitleFetch()
+    private val embeddedSubtitles = com.streamflixreborn.streamflix.fragments.player.engine.EmbeddedSubtitles()
+
+    /** Once the video track is known, the subtitle results are ranked for this file (release, frame rate, hash). */
+    private fun reportStreamForSubtitles(tracks: androidx.media3.common.Tracks) {
+        val video = currentVideo ?: return
+        val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0) ?: return
+        val fps = format.frameRate.takeIf { it > 0 }
+        viewModel.onStreamForSubtitles(video.source, video.headers, currentServer?.src, fps)
+    }
 
     /** Brings back the subtitle this movie / episode had last time, and remembers new choices. */
     private val subtitleRecall by lazy {
@@ -196,6 +205,36 @@ class PlayerTvFragment : Fragment() {
     /** Subtitle/audio/speed/sideloaded subtitles of the stream being replaced (see PlaybackSnapshot). */
     private var pendingSnapshot: PlaybackSnapshot? = null
     private var stickyReportedServerId: String? = null
+
+    /** Where the current stream was asked to start, and how often a stream without seeking was left. */
+    private var requestedStartMs = 0L
+    private var unseekableServerId: String? = null
+    private var unseekableSwitches = 0
+    private var hardSwitchNext = false
+
+    /**
+     * A stream without a seek index (some HdHub files) starts from 0:00 on every skip. Once it
+     * turns out to be one, move on to another stream at the wanted position.
+     */
+    private fun switchedFromUnseekable(server: Video.Server): Boolean {
+        val uri = player.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (uri.isNullOrEmpty() || TorrentSpec.isTorrentUri(uri)) return false
+        if (player.isCurrentMediaItemSeekable || player.isCurrentMediaItemLive || player.duration < 300_000L) return false
+        if (unseekableServerId == server.id) return false
+        unseekableServerId = server.id
+        Log.w("PlayerTvFragment", "${server.name} cannot seek")
+        // With no other stream to go to, keep playing this one rather than starting it again.
+        if (viewModel.isPinned(server) || unseekableSwitches >= 2 || servers.size <= 1) {
+            showPlayerMessage(getString(R.string.player_cannot_seek, server.name))
+            return false
+        }
+        unseekableSwitches++
+        pendingResumeMs = requestedStartMs.takeIf { it > 0 }
+        // A second player would copy this one's position, which is stuck at the start.
+        hardSwitchNext = true
+        viewModel.onPlaybackFailed(server)
+        return true
+    }
     private var noticeReportedServerId: String? = null
     private var frameRateMatcher: FrameRateMatcher? = null
     private lateinit var progressHandler: android.os.Handler
@@ -415,6 +454,7 @@ class PlayerTvFragment : Fragment() {
                                 if (switchWasChosen) showPlayerMessage(getString(R.string.player_preparing_server, state.server.name))
                                 seamless().start(state.video, state.server, snapshot)
                             } else {
+                                hardSwitchNext = false
                                 seamlessSwitch?.cancel()
                                 displayVideo(state.video, state.server, failover = state.failover)
                             }
@@ -456,7 +496,7 @@ class PlayerTvFragment : Fragment() {
                             PlayerViewModel.SubtitleState.Loading -> {}
                             is PlayerViewModel.SubtitleState.SuccessOpenSubtitles -> {
                                 binding.settings.openSubtitles = state.subtitles
-                                autoSubtitleFetch.onResults(state.subtitles)
+                                autoSubtitleFetch.onResults(state.subtitles, state.ranked)
                                 maybeFetchAutoSubtitle()
                             }
 
@@ -1099,7 +1139,8 @@ class PlayerTvFragment : Fragment() {
         binding.nextUi.model.showExternalPlayerButton = true
 
         val remoteStartMs = if (failover) null else com.streamflixreborn.streamflix.sync.PlayerStartPosition.consume(args.id)
-        player.seekTo(remoteStartMs ?: resumeMs ?: savedResumePositionMs() ?: 0)
+        requestedStartMs = remoteStartMs ?: resumeMs ?: savedResumePositionMs() ?: 0
+        player.seekTo(requestedStartMs)
 
         if (failover) showPlayerMessage(getString(R.string.player_switched_server, server.name))
 
@@ -1291,6 +1332,7 @@ class PlayerTvFragment : Fragment() {
                 updatePlayerScale()
                 matchFrameRate()
                 val server = currentServer ?: return
+                if (switchedFromUnseekable(server)) return
                 if (com.streamflixreborn.streamflix.fragments.player.engine.NoticeVideo.isNotice(player.duration)) {
                     // A short "no streams" notice instead of the video: move on to the next stream.
                     if (noticeReportedServerId != server.id) {
@@ -1310,11 +1352,19 @@ class PlayerTvFragment : Fragment() {
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             reportSilentAudio(tracks)
             autoSubtitles?.onTracksChanged(tracks)
+            val embedded = ::player.isInitialized && embeddedSubtitles.onTracks(
+                player,
+                tracks,
+                sideloaded = currentVideo?.subtitles.orEmpty().map { it.label }.toSet(),
+                fileShowing = sideloadedSubtitles.isActive,
+            )
             if (::player.isInitialized) subtitleRecall.onTracksChanged(player, tracks)
+            reportStreamForSubtitles(tracks)
             autoSubtitleFetch.onTracks(
                 tracks,
                 textOff = ::player.isInitialized && !sideloadedSubtitles.isActive &&
                     C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes,
+                embedded = embedded,
             )
             maybeFetchAutoSubtitle()
             matchFrameRate()
@@ -1526,6 +1576,7 @@ class PlayerTvFragment : Fragment() {
         }
 
         private fun canSeamless(video: Video): Boolean =
+            !hardSwitchNext &&
             mainIsHealthy() && !UserPreferences.tunneledPlayback &&
                 PlayerSettingsView.Settings.ExtraBuffering.isEnabled == currentExtraBuffering &&
                 PlayerSettingsView.Settings.SoftwareDecoder.isEnabled == currentSoftwareDecoder

@@ -63,15 +63,28 @@ class StreamDataSourceFactory(
     val dataSourceFactory: DataSource.Factory = DataSource.Factory {
         TorrentAwareDataSource(
             if (OfflineMediaProvider.isCacheBacked(currentVideo())) offlineDataSourceFactory.createDataSource()
-            else networkDataSourceFactory.createDataSource()
+            else MkvSeekFixDataSource(
+                networkDataSourceFactory.createDataSource(),
+                okHttpClient,
+                mainFile = { currentVideo()?.takeUnless { isPlaylist(it) }?.source },
+                headers = { requestHeaders },
+            )
         )
+    }
+
+    @Volatile
+    private var requestHeaders: Map<String, String> = mapOf("User-Agent" to NetworkClient.USER_AGENT)
+
+    private fun isPlaylist(video: Video): Boolean {
+        val type = video.type.orEmpty().lowercase()
+        val path = video.source.substringBefore('?').lowercase()
+        return "mpegurl" in type || "dash" in type || path.endsWith(".m3u8") || path.endsWith(".mpd")
     }
 
     /** Must be called before preparing [video]. */
     fun applyHeaders(video: Video) {
         tokenLogged = false
-        httpDataSourceFactory.setDefaultRequestProperties(
-            mapOf("User-Agent" to NetworkClient.USER_AGENT) + (video.headers ?: emptyMap())
-        )
+        requestHeaders = mapOf("User-Agent" to NetworkClient.USER_AGENT) + (video.headers ?: emptyMap())
+        httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
     }
 }

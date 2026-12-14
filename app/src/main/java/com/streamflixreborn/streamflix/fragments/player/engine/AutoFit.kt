@@ -241,6 +241,22 @@ class AutoFitController(
     }
 
     /** Pinch zoom / pan from the controls, on top of the content scale. */
+    /** How much the picture as shown now must grow to fill the screen, bars baked into the video included. */
+    fun fillZoom(): Float {
+        if (scale != VideoContentScale.AUTO && scale != VideoContentScale.BEST_FIT) return 1f
+        val surface = playerView.videoSurfaceView ?: return 1f
+        val crop = FitMath.zoom(
+            scale = VideoContentScale.CROP,
+            viewWidth = playerView.width.toFloat(),
+            viewHeight = playerView.height.toFloat(),
+            frameWidth = surface.width.toFloat(),
+            frameHeight = surface.height.toFloat(),
+            bars = estimator.estimate(),
+        )
+        val shown = targetZoom().coerceAtLeast(1f)
+        return (crop / shown).coerceAtLeast(1f)
+    }
+
     fun setUserTransform(zoom: Float, offsetX: Float, offsetY: Float) {
         userZoom = zoom
         userOffsetX = offsetX

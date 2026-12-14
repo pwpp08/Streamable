@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import com.streamflixreborn.streamflix.nextui.components.tvFocusRing
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -56,7 +57,8 @@ fun ControlsMiddleView(
             PlayerLoadingIndicator(
                 modifier = Modifier
                     .focusRequester(focusRequester = playPauseFocusRequester)
-                    .focusable(),
+                    .focusable()
+                    .tvFocusRing(),
             )
         } else {
             PlayPauseButton(
