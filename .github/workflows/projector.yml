@@ -1,32 +1,86 @@
 name: Projector release
 
-# Tag a commit on the `projector` branch as projector-vX.Y.Z to publish the TV-only app:
-# one 64-bit APK (arm64-v8a) and one 32-bit APK (armeabi-v7a), both signed with the normal key.
+# Automatically builds & publishes the TV-only app after the main Release workflow succeeds
+# (also supports manual runs and pushing a projector-vX.Y.Z tag).
 on:
+  workflow_run:
+    workflows: ['Release']
+    types: [completed]
   push:
     tags: ['projector-v*']
+  workflow_dispatch:
+
+concurrency:
+  group: projector-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine projector release version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/projector-v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+            VER="${TAG#projector-v}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "auto=false" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VER=$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("app/build.gradle").read_text()
+          m = re.search(r'versionName\s+"(\d+\.\d+\.\d+)"', text)
+          if not m:
+              raise SystemExit("Could not parse versionName in app/build.gradle")
+          print(m.group(1))
+          PY
+          )
+          TAG="projector-v${VER}"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists, skipping projector auto-release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Auto-releasing ${TAG}"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "auto=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-java@v4
+        if: steps.version.outputs.skip != 'true'
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.version.outputs.skip != 'true'
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.version.outputs.skip != 'true'
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
+        if: steps.version.outputs.skip != 'true'
         with:
           workspaces: native/sf-torrent
 
       - name: Build the download engine (librqbit, native/sf-torrent)
+        if: steps.version.outputs.skip != 'true'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo install cargo-ndk --locked
@@ -35,6 +89,7 @@ jobs:
           ls -la ../../app/src/main/jniLibs/*/libsftorrent.so
 
       - name: Restore signing key and local config
+        if: steps.version.outputs.skip != 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -56,20 +111,42 @@ jobs:
           echo "DEFAULT_ADDONS=$DEFAULT_ADDONS" >> local.properties
 
       - name: Build TV 64-bit APK (arm64-v8a)
+        if: steps.version.outputs.skip != 'true'
+        env:
+          VER: ${{ steps.version.outputs.version }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease -PappLayout=tv -PonlyAbi=arm64-v8a --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "Streamable-${GITHUB_REF_NAME#projector-v}-tv.apk"
+          cp app/build/outputs/apk/release/app-release.apk "Streamable-${VER}-tv.apk"
 
       - name: Build TV 32-bit APK (armeabi-v7a)
+        if: steps.version.outputs.skip != 'true'
+        env:
+          VER: ${{ steps.version.outputs.version }}
         run: |
           ./gradlew :app:assembleRelease -PappLayout=tv -PonlyAbi=armeabi-v7a --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "Streamable-${GITHUB_REF_NAME#projector-v}-tv-armeabi-v7a.apk"
+          cp app/build/outputs/apk/release/app-release.apk "Streamable-${VER}-tv-armeabi-v7a.apk"
 
-      - name: Publish release
+      - name: Tag and publish release
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTO: ${{ steps.version.outputs.auto }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VER: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" Streamable-*.apk \
-            --title "Streamable Projector ${GITHUB_REF_NAME#projector-v}" \
-            --notes "$(git log -1 --format=%B "$GITHUB_SHA")"
+          SUBJECT="$(git log -1 --format=%s HEAD)"
+          if [[ "$SUBJECT" == Bump\ version\ to* ]] && git rev-parse -q --verify HEAD~1 >/dev/null; then
+            NOTES="$(git log -1 --format=%B HEAD~1)"
+          else
+            NOTES="$(git log -1 --format=%B HEAD)"
+          fi
+          if [[ "$AUTO" == "true" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          gh release create "$TAG" Streamable-*.apk \
+            --title "Streamable Projector ${VER}" \
+            --notes "$NOTES"
