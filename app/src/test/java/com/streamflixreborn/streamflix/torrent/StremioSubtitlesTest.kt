@@ -28,11 +28,11 @@ class StremioSubtitlesTest {
     }
 
     @Test
-    fun `parseItems extracts id, lang, url, and optional filename`() {
+    fun `parseItems extracts id, lang, url, optional filename, and matchedBy`() {
         val json = """
             {
               "subtitles": [
-                {"id": "42", "lang": "eng", "url": "https://subs/42.srt", "filename": "Film.2025.BluRay.srt"},
+                {"id": "42", "lang": "eng", "url": "https://subs/42.srt", "filename": "Film.2025.BluRay.srt", "matchedBy": "moviehash"},
                 {"id": "99", "lang": "hun", "url": "https://subs/99.vtt"}
               ]
             }
@@ -42,7 +42,9 @@ class StremioSubtitlesTest {
         assertEquals("42", items[0].id)
         assertEquals("eng", items[0].lang)
         assertEquals("Film.2025.BluRay.srt", items[0].releaseName)
+        assertEquals(true, items[0].hashMatched)
         assertEquals("99", items[1].id)
         assertEquals(null, items[1].releaseName)
+        assertEquals(false, items[1].hashMatched)
     }
 }

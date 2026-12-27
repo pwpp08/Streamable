@@ -82,10 +82,9 @@ fun BoxScope.OverlayView(
         },
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = androidx.compose.ui.graphics.Color(0xEB131814),
-            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)),
-            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = modifier
                 .then(
                     other = if (configuration.isPortrait) {
@@ -109,6 +108,7 @@ fun BoxScope.OverlayView(
                 Text(
                     modifier = Modifier.padding(horizontal = 24.dp),
                     text = title,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Spacer(modifier = Modifier.size(8.dp))

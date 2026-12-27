@@ -994,15 +994,7 @@ class MovieViewHolder(
     }
 
     private fun displayMovieMobile(binding: ContentMovieMobileBinding) {
-        binding.ivMoviePoster.run {
-            loadMoviePoster(movie) {
-                transition(DrawableTransitionOptions.withCrossFade())
-            }
-            visibility = when {
-                movie.poster.isNullOrEmpty() -> View.GONE
-                else -> View.VISIBLE
-            }
-        }
+        binding.ivMoviePoster.visibility = View.GONE
 
         bindMovieMeta(
             binding.tvMovieTitle,
@@ -1014,6 +1006,61 @@ class MovieViewHolder(
             binding.tvMovieCinema,
         )
         DetailsUi.bindGenreChips(binding.cgMovieGenres, binding.hsvMovieGenres, movie.genres)
+
+        // Collapsible overview ("Read more" / "Show less")
+        binding.tvMovieOverview.maxLines = 3
+        var expanded = false
+        binding.tvMovieOverviewToggle.visibility = View.GONE
+        binding.tvMovieOverviewToggle.text = "Read more"
+        binding.tvMovieOverview.post {
+            val layout = binding.tvMovieOverview.layout
+            val truncated = layout != null && layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+            binding.tvMovieOverviewToggle.isVisible = truncated
+        }
+        binding.tvMovieOverviewToggle.setOnClickListener {
+            expanded = !expanded
+            binding.tvMovieOverview.maxLines = if (expanded) Int.MAX_VALUE else 3
+            binding.tvMovieOverviewToggle.text = if (expanded) "Show less" else "Read more"
+        }
+
+        // Material You 3 Details Info Card
+        val runtimeMin = movie.runtime?.takeIf { it > 0 }
+        val runtimeText = runtimeMin?.let { mins ->
+            val h = mins / 60
+            val m = mins % 60
+            val dur = if (h > 0) "${h}h ${m}m" else "${m}m"
+            val endCal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, mins) }
+            val endTime = android.text.format.DateFormat.getTimeFormat(context).format(endCal.time)
+            "$dur  •  Ends $endTime"
+        }
+        val releaseText = movie.released?.let {
+            java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(it.time)
+        }
+        val ratingText = movie.rating?.takeIf { it > 0 }?.let {
+            String.format(java.util.Locale.ROOT, "★ %.1f / 10", it)
+        }
+        val directorsText = movie.directors.mapNotNull { it.name.takeIf(String::isNotBlank) }
+            .joinToString(", ")
+            .takeIf { it.isNotBlank() }
+
+        binding.rowMovieInfoRuntime.isVisible = runtimeText != null
+        binding.tvMovieInfoRuntime.text = runtimeText.orEmpty()
+
+        binding.divMovieInfoRelease.isVisible = runtimeText != null && releaseText != null
+        binding.rowMovieInfoRelease.isVisible = releaseText != null
+        binding.tvMovieInfoRelease.text = releaseText.orEmpty()
+
+        val hasBeforeRating = runtimeText != null || releaseText != null
+        binding.divMovieInfoRating.isVisible = hasBeforeRating && ratingText != null
+        binding.rowMovieInfoRating.isVisible = ratingText != null
+        binding.tvMovieInfoRating.text = ratingText.orEmpty()
+
+        val hasBeforeDirectors = hasBeforeRating || ratingText != null
+        binding.divMovieInfoDirectors.isVisible = hasBeforeDirectors && directorsText != null
+        binding.rowMovieInfoDirectors.isVisible = directorsText != null
+        binding.tvMovieInfoDirectors.text = directorsText.orEmpty()
+
+        binding.cardMovieInfo.isVisible = runtimeText != null || releaseText != null || ratingText != null || directorsText != null
 
         binding.btnMovieWatchNow.apply {
             text = DetailsUi.playLabel(context, movie.watchHistory)

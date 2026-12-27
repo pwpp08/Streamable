@@ -799,6 +799,10 @@ class PlayerMobileFragment : Fragment() {
             ui.currentPositionMs = {
                 if (::player.isInitialized) player.currentPosition.coerceAtLeast(0L) else 0L
             }
+            ui.onServerSelected = { selected ->
+                pendingResumeMs = if (::player.isInitialized) player.currentPosition.takeIf { it > 0 } else null
+                viewModel.getVideo(selected)
+            }
         }
         binding.settings.onSubtitleOffsetChanged = { _ ->
             if (sideloadedSubtitles.isActive) {
@@ -1104,8 +1108,18 @@ class PlayerMobileFragment : Fragment() {
         pendingSnapshot = null
         currentVideo = video
         currentServer = server
+        if (servers.none { it.id == server.id }) {
+            servers = listOf(server) + servers
+            if (::player.isInitialized) {
+                player.playlistMetadata = MediaMetadata.Builder()
+                    .setTitle(player.playlistMetadata.title)
+                    .setMediaServers(servers.map { MediaServer(id = it.id, name = it.name) })
+                    .build()
+            }
+        }
         updatePlayerHeader()
         nextUi.setServers(servers, server)
+        SubtitleStyler.apply(_binding?.pvPlayer?.subtitleView)
 
         val extraBuffering = PlayerSettingsView.Settings.ExtraBuffering.isEnabled
         val softwareDecoder = PlayerSettingsView.Settings.SoftwareDecoder.isEnabled
@@ -1622,6 +1636,14 @@ class PlayerMobileFragment : Fragment() {
         currentServer = standby.server
         pendingResumeMs = null
         attachPlayer(standby.built, standby.dataSources)
+        if (servers.none { it.id == standby.server.id }) {
+            servers = listOf(standby.server) + servers
+            player.playlistMetadata = MediaMetadata.Builder()
+                .setTitle(player.playlistMetadata.title)
+                .setMediaServers(servers.map { MediaServer(id = it.id, name = it.name) })
+                .build()
+        }
+        SubtitleStyler.apply(_binding?.pvPlayer?.subtitleView)
         updatePlayerHeader()
         nextUi.setServers(servers, standby.server)
         binding.nextUi.model.isLoading = false

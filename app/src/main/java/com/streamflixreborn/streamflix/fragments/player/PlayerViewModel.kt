@@ -1169,34 +1169,51 @@ class PlayerViewModel(
         launch {
             try {
                 val languages = OpenSubtitles.subLanguageIds(spoken)
+                val resolvedImdb = runCatching {
+                    com.streamflixreborn.streamflix.torrent.TorrentImdb.resolve(videoType)
+                }.getOrNull()?.takeIf { it.startsWith("tt") }
+                val imdbNum = resolvedImdb?.removePrefix("tt")?.trimStart('0')
+
                 val subtitles = when (videoType) {
                     is Video.Type.Episode -> {
-                        SubtitleTitleMatch.filter(
-                            OpenSubtitles.search(
-                                query = videoType.tvShow.title,
-                                season = videoType.season.number,
-                                episode = videoType.number,
-                                subLanguageId = languages,
-                            ),
-                            title = videoType.tvShow.title,
-                            year = videoType.tvShow.releaseDate,
-                            series = true,
-                        )
+                        val byImdb = imdbNum?.let {
+                            runCatching {
+                                OpenSubtitles.search(
+                                    imdbId = it,
+                                    season = videoType.season.number,
+                                    episode = videoType.number,
+                                    subLanguageId = languages,
+                                )
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        byImdb.ifEmpty {
+                            SubtitleTitleMatch.filter(
+                                OpenSubtitles.search(
+                                    query = videoType.tvShow.title,
+                                    season = videoType.season.number,
+                                    episode = videoType.number,
+                                    subLanguageId = languages,
+                                ),
+                                title = videoType.tvShow.title,
+                                year = videoType.tvShow.releaseDate,
+                                imdbId = resolvedImdb,
+                                series = true,
+                            )
+                        }
                     }
                     is Video.Type.Movie -> {
                         // The IMDb id names exactly one film; the name search (checked for the exact
                         // name and year) only runs when that finds nothing.
-                        val imdb = videoType.imdbId?.takeIf { it.startsWith("tt") }
-                        val byImdb = imdb?.let {
+                        val byImdb = imdbNum?.let {
                             runCatching {
-                                OpenSubtitles.search(imdbId = it.removePrefix("tt").trimStart('0'), subLanguageId = languages)
+                                OpenSubtitles.search(imdbId = it, subLanguageId = languages)
                             }.getOrDefault(emptyList())
                         }.orEmpty()
-                        val matched = SubtitleTitleMatch.filter(byImdb, videoType.title, videoType.releaseDate, imdb)
+                        val matched = SubtitleTitleMatch.filter(byImdb, videoType.title, videoType.releaseDate, resolvedImdb)
                         matched.ifEmpty {
                             SubtitleTitleMatch.filter(
                                 OpenSubtitles.search(query = videoType.title, subLanguageId = languages),
-                                videoType.title, videoType.releaseDate, imdb,
+                                videoType.title, videoType.releaseDate, resolvedImdb,
                             )
                         }
                     }
@@ -1317,10 +1334,12 @@ class PlayerViewModel(
             val release = serverSrc?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(it) }
                 ?: com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(url)
             val hashed = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.movieHash(url, headers)
-            val imdb = when (val t = videoType) {
+            val imdb = (when (val t = videoType) {
                 is Video.Type.Movie -> t.imdbId
                 is Video.Type.Episode -> t.tvShow.imdbId
-            }?.removePrefix("tt")?.trimStart('0')
+            }?.takeIf { it.startsWith("tt") } ?: runCatching {
+                com.streamflixreborn.streamflix.torrent.TorrentImdb.resolve(videoType)
+            }.getOrNull())?.removePrefix("tt")?.trimStart('0')
 
             val exactDeferred = async {
                 if (hashed == null) emptyList()

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,12 +40,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +63,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -81,12 +85,6 @@ import com.streamflixreborn.streamflix.nextui.components.requestFocusUntilLanded
 import com.streamflixreborn.streamflix.nextui.extensions.noRippleClickable
 import java.util.Locale
 
-private val SheetBg = Color(0xEB131814)
-private val SheetBorder = Color.White.copy(alpha = 0.12f)
-private val CardBg = Color.White.copy(alpha = 0.06f)
-private val FocusBg = Color.White.copy(alpha = 0.16f)
-private val AccentGreen = Color(0xFF95FF50)
-
 private sealed interface SubtitlePage {
     data object Languages : SubtitlePage
     data class Tracks(val code: String) : SubtitlePage
@@ -104,6 +102,7 @@ fun BoxScope.SubtitleSheet(
     val content = lastModel ?: return
 
     val isTv = LocalIsTv.current
+    val colors = MaterialTheme.colorScheme
     var page by remember { mutableStateOf<SubtitlePage>(SubtitlePage.Languages) }
     var previousPage by remember { mutableStateOf<SubtitlePage>(SubtitlePage.Languages) }
     var query by remember { mutableStateOf("") }
@@ -136,7 +135,7 @@ fun BoxScope.SubtitleSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(colors.scrim.copy(alpha = 0.48f))
                 .noRippleClickable(onClick = onDismiss)
                 .safeDrawingPadding()
                 .padding(horizontal = 24.dp, vertical = 18.dp)
@@ -158,10 +157,10 @@ fun BoxScope.SubtitleSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = SheetBg,
-                    border = BorderStroke(1.dp, SheetBorder),
-                    tonalElevation = 0.dp,
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                    tonalElevation = 3.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
@@ -189,7 +188,7 @@ fun BoxScope.SubtitleSheet(
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                            color = Color.White.copy(alpha = 0.10f),
+                            color = colors.outlineVariant,
                         )
 
                         AnimatedContent(
@@ -231,7 +230,7 @@ fun BoxScope.SubtitleSheet(
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.subtitles_empty),
-                                                color = Color.White.copy(alpha = 0.7f),
+                                                color = colors.onSurfaceVariant,
                                                 style = MaterialTheme.typography.bodyMedium,
                                             )
                                         }
@@ -258,18 +257,17 @@ fun BoxScope.SubtitleSheet(
                     }
                 }
 
-                // Bottom full-width rounded CLOSE button matching Cinejoy
-                SheetButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 46.dp,
+                FilledTonalButton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
                     onClick = onDismiss,
                 ) {
                     Text(
                         text = stringResource(R.string.subtitles_close),
-                        color = Color.White,
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp,
+                            letterSpacing = 0.8.sp,
                         ),
                     )
                 }
@@ -285,6 +283,7 @@ private fun SubtitleSheetHeader(
     onBack: () -> Unit,
     onCustomize: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -299,7 +298,7 @@ private fun SubtitleSheetHeader(
             Icon(
                 painter = painterResource(R.drawable.ic_arrow_left),
                 contentDescription = stringResource(R.string.back),
-                tint = Color.White,
+                tint = colors.onSurface,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -311,21 +310,16 @@ private fun SubtitleSheetHeader(
                     ?: stringResource(R.string.subtitles_title)
                 SubtitlePage.Customize -> stringResource(R.string.subtitles_customize)
             },
-            color = Color.White,
+            color = colors.onSurface,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (page != SubtitlePage.Customize) {
-            FocusableRowSurface(
-                shape = RoundedCornerShape(10.dp),
-                onClick = onCustomize,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) {
+            TextButton(onClick = onCustomize) {
                 Text(
                     text = stringResource(R.string.subtitles_customize),
-                    color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -344,6 +338,7 @@ private fun LanguagesPage(
     onTurnOff: () -> Unit,
     onLocalFile: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val filtered = remember(model.languages, query) {
         val q = query.trim()
         if (q.isEmpty()) model.languages
@@ -358,20 +353,20 @@ private fun LanguagesPage(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                cursorBrush = SolidColor(AccentGreen),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CardBg)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 decorationBox = { inner ->
                     if (query.isEmpty()) {
                         Text(
                             text = stringResource(R.string.subtitles_search_hint),
-                            color = Color.White.copy(alpha = 0.45f),
+                            color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -401,14 +396,14 @@ private fun LanguagesPage(
                     )
                     Text(
                         text = stringResource(R.string.subtitles_off),
-                        color = if (model.isOff) AccentGreen else Color.White,
+                        color = if (model.isOff) colors.primary else colors.onSurface,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontWeight = if (model.isOff) FontWeight.SemiBold else FontWeight.Normal,
                         ),
                         modifier = Modifier.weight(1f),
                     )
                     if (model.isOff) {
-                        Text("✓", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("✓", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
             }
@@ -425,11 +420,11 @@ private fun LanguagesPage(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = AccentGreen,
+                            color = colors.primary,
                         )
                         Text(
                             text = stringResource(R.string.subtitles_loading),
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -449,7 +444,7 @@ private fun LanguagesPage(
                     )
                     Text(
                         text = lang.name,
-                        color = if (lang.hasSelected) AccentGreen else Color.White,
+                        color = if (lang.hasSelected) colors.primary else colors.onSurface,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontWeight = if (lang.hasSelected) FontWeight.SemiBold else FontWeight.Normal,
                         ),
@@ -463,18 +458,18 @@ private fun LanguagesPage(
                                 .padding(end = 10.dp)
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(AccentGreen),
+                                .background(colors.primary),
                         )
                     }
                     Text(
                         text = lang.count.toString(),
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "›",
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = colors.onSurfaceVariant,
                         fontSize = 20.sp,
                     )
                 }
@@ -483,7 +478,7 @@ private fun LanguagesPage(
             item(key = "__local__") {
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = colors.outlineVariant,
                 )
                 FocusableRowSurface(
                     modifier = Modifier.fillMaxWidth(),
@@ -497,7 +492,7 @@ private fun LanguagesPage(
                     )
                     Text(
                         text = stringResource(R.string.subtitles_local_file),
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = colors.onSurface,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -512,6 +507,7 @@ private fun TracksPage(
     language: SubtitleLanguageUi,
     onSelectTrack: (SubtitleTrackUi) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
@@ -530,7 +526,7 @@ private fun TracksPage(
                     ) {
                         Text(
                             text = track.title,
-                            color = if (track.selected) AccentGreen else Color.White,
+                            color = if (track.selected) colors.primary else colors.onSurface,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = if (track.selected) FontWeight.SemiBold else FontWeight.Medium,
                             ),
@@ -542,11 +538,11 @@ private fun TracksPage(
                             val isSyncBadge = badge.contains("match", ignoreCase = true) || badge.contains("sync", ignoreCase = true)
                             Text(
                                 text = badge,
-                                color = if (isSyncBadge) Color(0xFF0E1A08) else Color.White,
+                                color = if (isSyncBadge) colors.onPrimaryContainer else colors.onSecondaryContainer,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSyncBadge) AccentGreen else Color.White.copy(alpha = 0.14f))
+                                    .background(if (isSyncBadge) colors.primaryContainer else colors.secondaryContainer)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
@@ -554,7 +550,7 @@ private fun TracksPage(
                     track.meta?.takeIf { it.isNotBlank() }?.let { meta ->
                         Text(
                             text = meta,
-                            color = Color.White.copy(alpha = 0.6f),
+                            color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -566,9 +562,9 @@ private fun TracksPage(
                     track.loading -> CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = AccentGreen,
+                        color = colors.primary,
                     )
-                    track.selected -> Text("✓", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    track.selected -> Text("✓", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             }
         }
@@ -580,6 +576,7 @@ private fun CustomizePage(
     model: SubtitleSheetModel,
     onOpenAdvanced: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val sync = model.sync
     val style = model.style
 
@@ -591,170 +588,165 @@ private fun CustomizePage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Sync Card (2-tap Heard audio / Saw caption + quick nudges)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(CardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surfaceContainer,
+            border = BorderStroke(1.dp, colors.outlineVariant),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.subtitles_sync_title),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = formatOffset(sync.offsetMs),
-                    color = if (sync.offsetMs == 0L) Color.White.copy(alpha = 0.8f) else AccentGreen,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-
-            Text(
-                text = sync.pendingPrompt ?: stringResource(R.string.subtitles_sync_hint),
-                color = if (sync.pendingPrompt != null) AccentGreen else Color.White.copy(alpha = 0.65f),
-                style = MaterialTheme.typography.bodySmall,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SheetButton(
-                    modifier = Modifier.weight(1f),
-                    height = 40.dp,
-                    onClick = sync.onHeardAudio,
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = stringResource(R.string.subtitles_heard_audio),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
+                        text = stringResource(R.string.subtitles_sync_title),
+                        color = colors.onSurface,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = formatOffset(sync.offsetMs),
+                        color = if (sync.offsetMs == 0L) colors.onSurfaceVariant else colors.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sync.offsetMs == 0L) colors.surfaceContainerHighest else colors.primaryContainer)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
-                SheetButton(
-                    modifier = Modifier.weight(1f),
-                    height = 40.dp,
-                    onClick = sync.onSawCaption,
-                ) {
-                    Text(
-                        text = stringResource(R.string.subtitles_saw_caption),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val nudges = listOf(-500L to "-0.5s", -100L to "-0.1s")
-                nudges.forEach { (delta, label) ->
-                    SheetButton(modifier = Modifier.weight(1f), height = 36.dp, onClick = { sync.onNudgeMs(delta) }) {
-                        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = sync.pendingPrompt ?: stringResource(R.string.subtitles_sync_hint),
+                    color = if (sync.pendingPrompt != null) colors.primary else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = sync.onHeardAudio,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.subtitles_heard_audio),
+                            maxLines = 1,
+                        )
+                    }
+                    FilledTonalButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = sync.onSawCaption,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.subtitles_saw_caption),
+                            maxLines = 1,
+                        )
                     }
                 }
-                SheetButton(modifier = Modifier.weight(1f), height = 36.dp, onClick = sync.onResetOffset) {
-                    Text(stringResource(R.string.subtitles_reset), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
-                }
-                listOf(100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
-                    SheetButton(modifier = Modifier.weight(1f), height = 36.dp, onClick = { sync.onNudgeMs(delta) }) {
-                        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(-500L to "-0.5s", -100L to "-0.1s").forEach { (delta, label) ->
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            onClick = { sync.onNudgeMs(delta) },
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                        onClick = sync.onResetOffset,
+                    ) {
+                        Text(stringResource(R.string.subtitles_reset), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    listOf(100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            onClick = { sync.onNudgeMs(delta) },
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
                     }
                 }
             }
         }
 
         // Appearance Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(CardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surfaceContainer,
+            border = BorderStroke(1.dp, colors.outlineVariant),
         ) {
-            Text(
-                text = stringResource(R.string.subtitles_appearance_title),
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
-
-            StepperRow(
-                label = stringResource(R.string.subtitles_text_size),
-                value = "${style.textSizePercent}%",
-                onMinus = { style.onTextSizeStep(-1) },
-                onPlus = { style.onTextSizeStep(1) },
-            )
-
-            StepperRow(
-                label = stringResource(R.string.subtitles_position),
-                value = "${style.marginDp} dp",
-                onMinus = { style.onMarginStep(-1) },
-                onPlus = { style.onMarginStep(1) },
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                style.presetNames.forEachIndexed { index, name ->
-                    val selected = index == style.presetIndex
-                    SheetButton(
-                        height = 36.dp,
-                        containerColor = if (selected) AccentGreen.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                        borderColor = if (selected) AccentGreen else SheetBorder,
-                        onClick = { style.onSelectPreset(index) },
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) {
-                        Text(
-                            text = name,
-                            color = if (selected) AccentGreen else Color.White,
-                            style = MaterialTheme.typography.labelMedium,
+                Text(
+                    text = stringResource(R.string.subtitles_appearance_title),
+                    color = colors.onSurface,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                )
+
+                StepperRow(
+                    label = stringResource(R.string.subtitles_text_size),
+                    value = "${style.textSizePercent}%",
+                    onMinus = { style.onTextSizeStep(-1) },
+                    onPlus = { style.onTextSizeStep(1) },
+                )
+
+                StepperRow(
+                    label = stringResource(R.string.subtitles_position),
+                    value = "${style.marginDp} dp",
+                    onMinus = { style.onMarginStep(-1) },
+                    onPlus = { style.onMarginStep(1) },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    style.presetNames.forEachIndexed { index, name ->
+                        FilterChip(
+                            selected = index == style.presetIndex,
+                            onClick = { style.onSelectPreset(index) },
+                            label = { Text(name) },
                         )
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.subtitles_background),
-                    color = Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = style.backgroundEnabled,
-                    onCheckedChange = { style.onToggleBackground() },
-                )
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.subtitles_background),
+                        color = colors.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = style.backgroundEnabled,
+                        onCheckedChange = { style.onToggleBackground() },
+                    )
+                }
 
-            SheetButton(
-                modifier = Modifier.fillMaxWidth(),
-                height = 38.dp,
-                onClick = onOpenAdvanced,
-            ) {
-                Text(
-                    text = stringResource(R.string.subtitles_more_style),
-                    color = Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                FilledTonalButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onOpenAdvanced,
+                ) {
+                    Text(text = stringResource(R.string.subtitles_more_style))
+                }
             }
         }
     }
@@ -767,6 +759,7 @@ private fun StepperRow(
     onMinus: () -> Unit,
     onPlus: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -774,22 +767,30 @@ private fun StepperRow(
     ) {
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.9f),
+            color = colors.onSurface,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
         )
-        SheetButton(modifier = Modifier.width(44.dp), height = 34.dp, onClick = onMinus) {
-            Text("−", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        OutlinedButton(
+            modifier = Modifier.width(48.dp).height(36.dp),
+            contentPadding = PaddingValues(0.dp),
+            onClick = onMinus,
+        ) {
+            Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Text(
             text = value,
-            color = Color.White,
+            color = colors.onSurface,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.widthIn(min = 54.dp),
+            modifier = Modifier.widthIn(min = 52.dp),
             maxLines = 1,
         )
-        SheetButton(modifier = Modifier.width(44.dp), height = 34.dp, onClick = onPlus) {
-            Text("+", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        OutlinedButton(
+            modifier = Modifier.width(48.dp).height(36.dp),
+            contentPadding = PaddingValues(0.dp),
+            onClick = onPlus,
+        ) {
+            Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -797,52 +798,23 @@ private fun StepperRow(
 @Composable
 private fun FocusableRowSurface(
     modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     onClick: () -> Unit,
     contentPadding: PaddingValues,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .clip(shape)
-            .background(if (focused) FocusBg else Color.Transparent)
+            .background(if (focused) colors.secondaryContainer else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
-}
-
-@Composable
-private fun SheetButton(
-    modifier: Modifier = Modifier,
-    height: androidx.compose.ui.unit.Dp = 42.dp,
-    containerColor: Color = SheetBg,
-    borderColor: Color = SheetBorder,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp),
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .height(height)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (focused) Color.White.copy(alpha = 0.22f) else containerColor)
-            .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) AccentGreen else borderColor,
-                shape = RoundedCornerShape(14.dp),
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .padding(contentPadding),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
 }
 
 private fun formatOffset(ms: Long): String {

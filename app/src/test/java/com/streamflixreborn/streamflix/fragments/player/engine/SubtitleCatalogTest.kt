@@ -113,4 +113,72 @@ class SubtitleCatalogTest {
         )
         assertEquals("s1", SubtitleCatalog.bestAutoPick(groups, listOf("hu", "en"))?.id)
     }
+
+    @Test
+    fun `unhashed stremio tracks omit hash badge and rank below opensubtitles release matches`() {
+        val stream = SubtitleMatch.Stream("Movie.2025.1080p.BluRay.x264-SPARKS.mkv", 23.976f)
+        val osExact = OpenSubtitles.Subtitle(
+            idSubtitleFile = "os-exact",
+            iso639 = "en",
+            languageName = "English",
+            subFileName = "Movie.2025.BluRay-SPARKS.srt",
+            subDownloadLink = "https://os/exact",
+            matchedBy = "moviehash",
+        )
+        val stremioHash = StremioSubtitles.Track(
+            id = "st-hash",
+            lang = "eng",
+            iso1 = "en",
+            url = "https://st/hash.srt",
+            addon = "OpenSubtitles",
+            label = "English (hash)",
+            hashMatched = true,
+            orderIndex = 5,
+        )
+        val osRelease = OpenSubtitles.Subtitle(
+            idSubtitleFile = "os-rel",
+            iso639 = "en",
+            languageName = "English",
+            subFileName = "Movie.2025.1080p.BluRay.srt",
+            subDownloadLink = "https://os/rel",
+            subDownloadsCnt = "50",
+        )
+        val stremioSecond = StremioSubtitles.Track(
+            id = "st-unhashed-2",
+            lang = "eng",
+            iso1 = "en",
+            url = "https://st/u2.srt",
+            addon = "OpenSubtitles",
+            label = "English #2",
+            hashMatched = false,
+            orderIndex = 2,
+        )
+        val stremioFirst = StremioSubtitles.Track(
+            id = "st-unhashed-1",
+            lang = "eng",
+            iso1 = "en",
+            url = "https://st/u1.srt",
+            addon = "OpenSubtitles",
+            label = "English #1",
+            hashMatched = false,
+            orderIndex = 1,
+        )
+
+        val entries = SubtitleCatalog.build(
+            openSubtitles = listOf(osRelease, osExact),
+            stremioTracks = listOf(stremioSecond, stremioHash, stremioFirst),
+            stream = stream,
+            spokenLanguages = listOf("en"),
+        ).single().entries
+
+        assertEquals(
+            listOf("os:os-exact", "st-hash", "os:os-rel", "st-unhashed-1", "st-unhashed-2"),
+            entries.map { it.id },
+        )
+        assertEquals("Exact match", entries[0].badge)
+        assertEquals("Hash match", entries[1].badge)
+        assertEquals(null, entries[3].badge)
+        assertEquals(null, entries[4].badge)
+    }
 }
+

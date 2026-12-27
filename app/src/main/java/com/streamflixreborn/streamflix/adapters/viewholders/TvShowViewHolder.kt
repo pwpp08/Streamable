@@ -753,13 +753,7 @@ class TvShowViewHolder(
     }
 
     private fun displayTvShowMobile(binding: ContentTvShowMobileBinding) {
-        binding.ivTvShowPoster.run {
-            loadTvShowPoster(tvShow) {
-                fallback(R.drawable.glide_fallback_cover)
-                transition(DrawableTransitionOptions.withCrossFade())
-            }
-            visibility = if (tvShow.poster.isNullOrEmpty()) View.GONE else View.VISIBLE
-        }
+        binding.ivTvShowPoster.visibility = View.GONE
         bindTvShowMeta(
             binding.tvTvShowTitle,
             binding.tvTvShowReleased,
@@ -769,6 +763,53 @@ class TvShowViewHolder(
             binding.tvTvShowOverview,
         )
         DetailsUi.bindGenreChips(binding.cgTvShowGenres, binding.hsvTvShowGenres, tvShow.genres)
+
+        // Collapsible overview ("Read more" / "Show less")
+        binding.tvTvShowOverview.maxLines = 3
+        var expanded = false
+        binding.tvTvShowOverviewToggle.visibility = View.GONE
+        binding.tvTvShowOverviewToggle.text = "Read more"
+        binding.tvTvShowOverview.post {
+            val layout = binding.tvTvShowOverview.layout
+            val truncated = layout != null && layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+            binding.tvTvShowOverviewToggle.isVisible = truncated
+        }
+        binding.tvTvShowOverviewToggle.setOnClickListener {
+            expanded = !expanded
+            binding.tvTvShowOverview.maxLines = if (expanded) Int.MAX_VALUE else 3
+            binding.tvTvShowOverviewToggle.text = if (expanded) "Show less" else "Read more"
+        }
+
+        // Material You 3 Details Info Card
+        val runtimeText = tvShow.runtime?.takeIf { it > 0 }?.let { "$it min" }
+        val releaseText = tvShow.released?.let {
+            java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(it.time)
+        }
+        val ratingText = tvShow.rating?.takeIf { it > 0 }?.let {
+            String.format(java.util.Locale.ROOT, "★ %.1f / 10", it)
+        }
+        val creatorsText = tvShow.directors.mapNotNull { it.name.takeIf(String::isNotBlank) }
+            .joinToString(", ")
+            .takeIf { it.isNotBlank() }
+
+        binding.rowTvShowInfoRuntime.isVisible = runtimeText != null
+        binding.tvTvShowInfoRuntime.text = runtimeText.orEmpty()
+
+        binding.divTvShowInfoRelease.isVisible = runtimeText != null && releaseText != null
+        binding.rowTvShowInfoRelease.isVisible = releaseText != null
+        binding.tvTvShowInfoRelease.text = releaseText.orEmpty()
+
+        val hasBeforeRating = runtimeText != null || releaseText != null
+        binding.divTvShowInfoRating.isVisible = hasBeforeRating && ratingText != null
+        binding.rowTvShowInfoRating.isVisible = ratingText != null
+        binding.tvTvShowInfoRating.text = ratingText.orEmpty()
+
+        val hasBeforeDirectors = hasBeforeRating || ratingText != null
+        binding.divTvShowInfoDirectors.isVisible = hasBeforeDirectors && creatorsText != null
+        binding.rowTvShowInfoDirectors.isVisible = creatorsText != null
+        binding.tvTvShowInfoDirectors.text = creatorsText.orEmpty()
+
+        binding.cardTvShowInfo.isVisible = runtimeText != null || releaseText != null || ratingText != null || creatorsText != null
 
         bindTvShowWatchNow(binding.btnTvShowWatchNow, binding.pbTvShowProgressEpisode)
         binding.sbTvShowPlay.isVisible = binding.btnTvShowWatchNow.isVisible

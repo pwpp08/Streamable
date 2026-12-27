@@ -117,13 +117,6 @@ private fun BoxScope.PickerView(show: Boolean, picker: Picker?, onDismiss: () ->
                     ) { Text(text = action.label) }
                 }
             }
-            item(key = "__close__") {
-                Spacer(modifier = Modifier.size(12.dp))
-                FilledTonalButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onDismiss,
-                ) { Text(text = stringResource(R.string.subtitles_close)) }
-            }
         }
     }
 }

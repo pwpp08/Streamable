@@ -1,172 +1,67 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Phone movie header. Sits over the fragment's backdrop (iv_movie_banner, 1:1): the spacer is
-    0.7 of that height, so the poster rises out of the backdrop's fade into the surface.
-    The TV-show header (content_tv_show_mobile) mirrors this layout.
+    Cinejoy-inspired Movie Details layout (phone) built strictly with Material You 3 tokens.
+    All existing view IDs are preserved so existing handlers and navigation continue working.
 -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingBottom="8dp">
+    android:paddingBottom="12dp">
 
     <Space
         android:id="@+id/v_movie_hero_spacer"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintDimensionRatio="H,10:7"
+        app:layout_constraintDimensionRatio="H,10:6"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <!-- Kept for binding compatibility; hidden on phone so the full-bleed hero backdrop breathes like Cinejoy. -->
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@+id/iv_movie_poster"
-        android:layout_width="112dp"
+        android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginStart="20dp"
-        android:background="?attr/colorSurfaceContainerHigh"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"
-        app:layout_constraintDimensionRatio="2:3"
+        android:visibility="gone"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/v_movie_hero_spacer"
+        app:layout_constraintTop_toTopOf="parent"
         app:shapeAppearance="@style/ShapeAppearance.StreamFlix.Poster" />
 
-    <LinearLayout
-        android:id="@+id/ll_movie_heading"
+    <!-- Centered hero title -->
+    <TextView
+        android:id="@+id/tv_movie_title"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="40dp"
-        android:layout_marginEnd="20dp"
-        android:orientation="vertical"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="2"
+        android:textAppearance="?attr/textAppearanceHeadlineMediumEmphasized"
+        android:textColor="?attr/colorOnSurface"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@id/iv_movie_poster"
+        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/v_movie_hero_spacer"
-        app:layout_goneMarginStart="20dp">
+        tools:text="Avengers: Doomsday" />
 
-        <TextView
-            android:id="@+id/tv_movie_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="3"
-            android:textAppearance="?attr/textAppearanceHeadlineSmallEmphasized"
-            android:textColor="?attr/colorOnSurface"
-            tools:text="Title" />
-
-        <!-- year · runtime · rating chip · quality -->
-        <LinearLayout
-            android:id="@+id/ll_movie_meta"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:divider="@drawable/ud_meta_dot"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:showDividers="middle">
-
-            <TextView
-                android:id="@+id/tv_movie_released"
-                style="@style/Widget.StreamFlix.Details.Meta"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                tools:text="yyyy" />
-
-            <TextView
-                android:id="@+id/tv_movie_runtime"
-                style="@style/Widget.StreamFlix.Details.Meta"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:layout_height="wrap_content"
-                tools:text="# h # min" />
-
-            <LinearLayout
-                android:id="@+id/ll_movie_rating"
-                android:layout_width="wrap_content"
-                android:minWidth="52dp"
-                android:layout_height="24dp"
-                android:background="@drawable/ud_rating_pill"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="8dp">
-
-                <ImageView
-                    android:id="@+id/iv_movie_rating_icon"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_star"
-                    android:tint="?attr/colorPrimary" />
-
-                <TextView
-                    android:id="@+id/tv_movie_rating"
-                    android:layout_width="wrap_content"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:textAppearance="?attr/textAppearanceLabelLargeEmphasized"
-                    android:textColor="?attr/colorOnSurface"
-                    tools:text="#.#" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_movie_quality"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/ud_quality_pill"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp"
-                android:textAllCaps="true"
-                android:textAppearance="?attr/textAppearanceLabelMediumEmphasized"
-                android:textColor="?attr/colorOnSurface"
-                tools:text="HD" />
-        </LinearLayout>
-
-        <!-- In cinemas, and when it reaches streaming (only while the film is only in theatres) -->
-        <TextView
-            android:id="@+id/tv_movie_cinema"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/ud_quality_pill"
-            android:backgroundTint="?attr/colorTertiaryContainer"
-            android:maxLines="2"
-            android:paddingStart="10dp"
-            android:paddingTop="4dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="4dp"
-            android:textAppearance="?attr/textAppearanceLabelLargeEmphasized"
-            android:textColor="?attr/colorOnTertiaryContainer"
-            android:visibility="gone"
-            tools:text="In cinemas · streaming from Jan 12"
-            tools:visibility="visible" />
-    </LinearLayout>
-
-    <androidx.constraintlayout.widget.Barrier
-        android:id="@+id/barrier1"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        app:barrierDirection="bottom"
-        app:constraint_referenced_ids="iv_movie_poster,ll_movie_heading" />
-
+    <!-- Centered genre pills -->
     <HorizontalScrollView
         android:id="@+id/hsv_movie_genres"
-        android:layout_width="0dp"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="10dp"
         android:clipToPadding="false"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:scrollbars="none"
+        app:layout_constrainedWidth="true"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/barrier1">
+        app:layout_constraintTop_toBottomOf="@id/tv_movie_title">
 
         <com.google.android.material.chip.ChipGroup
             android:id="@+id/cg_movie_genres"
@@ -176,7 +71,7 @@
             app:singleLine="true" />
     </HorizontalScrollView>
 
-    <!-- Play / Resume + play options (trailer, more options). -->
+    <!-- Primary Play pill + compact tonal download pill -->
     <com.google.android.material.button.MaterialSplitButton
         android:id="@+id/sb_movie_play"
         style="@style/Widget.StreamFlix.SplitButton"
@@ -211,7 +106,7 @@
         android:id="@+id/fl_movie_download"
         android:layout_width="wrap_content"
         android:layout_height="56dp"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="10dp"
         android:layout_marginEnd="20dp"
         android:background="@drawable/ud_pill_tonal"
         android:paddingStart="10dp"
@@ -234,7 +129,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:layout_marginEnd="12dp"
         android:max="100"
         android:visibility="gone"
@@ -244,6 +139,7 @@
         tools:progress="60"
         tools:visibility="visible" />
 
+    <!-- Secondary action bar (Favorite, Watched, Trailer, Cast) -->
     <com.google.android.material.button.MaterialButtonGroup
         android:id="@+id/bg_movie_actions"
         style="@style/Widget.StreamFlix.Details.ActionGroup"
@@ -297,19 +193,290 @@
             tools:visibility="visible" />
     </com.google.android.material.button.MaterialButtonGroup>
 
+    <!-- Centered metadata bar: 2026 · 2h 32m · [HD] · ★ 6.6 -->
+    <LinearLayout
+        android:id="@+id/ll_movie_meta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:divider="@drawable/ud_meta_dot"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:showDividers="middle"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bg_movie_actions">
+
+        <TextView
+            android:id="@+id/tv_movie_released"
+            style="@style/Widget.StreamFlix.Details.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="2026" />
+
+        <TextView
+            android:id="@+id/tv_movie_runtime"
+            style="@style/Widget.StreamFlix.Details.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            tools:text="2h 32m" />
+
+        <TextView
+            android:id="@+id/tv_movie_quality"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/ud_quality_pill"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:textAllCaps="true"
+            android:textAppearance="?attr/textAppearanceLabelMediumEmphasized"
+            android:textColor="?attr/colorOnSurface"
+            tools:text="HD" />
+
+        <LinearLayout
+            android:id="@+id/ll_movie_rating"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:background="@drawable/ud_rating_pill"
+            android:gravity="center_vertical"
+            android:minWidth="52dp"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="8dp">
+
+            <ImageView
+                android:id="@+id/iv_movie_rating_icon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_star"
+                android:tint="?attr/colorPrimary" />
+
+            <TextView
+                android:id="@+id/tv_movie_rating"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textAppearance="?attr/textAppearanceLabelLargeEmphasized"
+                android:textColor="?attr/colorOnSurface"
+                tools:text="6.6" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- In cinemas badge (when applicable) -->
+    <TextView
+        android:id="@+id/tv_movie_cinema"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/ud_quality_pill"
+        android:backgroundTint="?attr/colorTertiaryContainer"
+        android:maxLines="2"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="4dp"
+        android:textAppearance="?attr/textAppearanceLabelLargeEmphasized"
+        android:textColor="?attr/colorOnTertiaryContainer"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/ll_movie_meta"
+        tools:text="In cinemas · streaming from Jan 12"
+        tools:visibility="visible" />
+
+    <!-- Collapsible overview + Read more toggle -->
     <TextView
         android:id="@+id/tv_movie_overview"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="16dp"
         android:layout_marginEnd="20dp"
-        android:lineSpacingMultiplier="1.1"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.15"
+        android:maxLines="3"
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:textColor="?attr/colorOnSurfaceVariant"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/bg_movie_actions"
-        tools:text="Overview" />
+        app:layout_constraintTop_toBottomOf="@id/tv_movie_cinema"
+        tools:text="Beloved heroes from three distinct universes are set on a deadly collision course..." />
+
+    <TextView
+        android:id="@+id/tv_movie_overview_toggle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="4dp"
+        android:text="Read more"
+        android:textAppearance="?attr/textAppearanceLabelLarge"
+        android:textColor="?attr/colorPrimary"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/tv_movie_overview"
+        tools:visibility="visible" />
+
+    <!-- Material You 3 Details Info Card (Runtime + Ends at, Release Date, Rating, Directors) -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_movie_info"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="16dp"
+        android:layout_marginEnd="20dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="?attr/colorSurfaceContainer"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/tv_movie_overview_toggle"
+        app:strokeColor="?attr/colorOutlineVariant"
+        app:strokeWidth="1dp"
+        tools:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="4dp">
+
+            <LinearLayout
+                android:id="@+id/row_movie_info_runtime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Runtime"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:id="@+id/tv_movie_info_runtime"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurface"
+                    tools:text="2h 32m • Ends 2:46 PM" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_movie_info_release"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="?attr/colorOutlineVariant" />
+
+            <LinearLayout
+                android:id="@+id/row_movie_info_release"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Release date"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:id="@+id/tv_movie_info_release"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurface"
+                    tools:text="Dec 16, 2026" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_movie_info_rating"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="?attr/colorOutlineVariant" />
+
+            <LinearLayout
+                android:id="@+id/row_movie_info_rating"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Rating"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:id="@+id/tv_movie_info_rating"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurface"
+                    tools:text="★ 6.6 / 10" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_movie_info_directors"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="?attr/colorOutlineVariant" />
+
+            <LinearLayout
+                android:id="@+id/row_movie_info_directors"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Directors"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:id="@+id/tv_movie_info_directors"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:maxLines="2"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurface"
+                    tools:text="Joe Russo, Anthony Russo" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

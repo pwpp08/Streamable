@@ -72,6 +72,8 @@ object SubtitleStyler {
 
     fun apply(subtitleView: SubtitleView?) {
         subtitleView ?: return
+        subtitleView.setApplyEmbeddedStyles(false)
+        subtitleView.setApplyEmbeddedFontSizes(false)
         subtitleView.setStyle(effectiveStyle())
         subtitleView.setFractionalTextSize(
             SubtitleView.DEFAULT_TEXT_SIZE_FRACTION *

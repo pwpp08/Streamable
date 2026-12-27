@@ -46,6 +46,7 @@ object StremioSubtitles {
         val label: String,
         val hashMatched: Boolean = false,
         val releaseName: String? = null,
+        val orderIndex: Int = 0,
     )
 
     internal data class RawItem(
@@ -53,6 +54,7 @@ object StremioSubtitles {
         val lang: String,
         val url: String,
         val releaseName: String? = null,
+        val hashMatched: Boolean = false,
     )
 
     /** The links the viewer pasted, one per line. */
@@ -99,23 +101,15 @@ object StremioSubtitles {
         val perAddon = bases.map { base ->
             async(Dispatchers.IO) {
                 val name = if (base == BUILTIN) "OpenSubtitles" else runCatching { StremioAddons.nameOf(base) }.getOrDefault("Addon")
-                val result = withTimeoutOrNull(TIMEOUT_MS) {
-                    var usedHash = false
-                    var items = if (hasExtra) {
-                        val extraUrl = buildUrl(base, path, videoHash, videoSize, filename)
-                        val fetched = fetchRaw(client, extraUrl)
-                        if (fetched.isNotEmpty() && !videoHash.isNullOrBlank()) usedHash = true
-                        fetched
+                val items = withTimeoutOrNull(TIMEOUT_MS) {
+                    val extraItems = if (hasExtra) {
+                        fetchRaw(client, buildUrl(base, path, videoHash, videoSize, filename))
                     } else {
                         emptyList()
                     }
-                    if (items.isEmpty()) {
-                        items = fetchRaw(client, buildUrl(base, path))
-                        usedHash = false
-                    }
-                    items to usedHash
-                }
-                Triple(name, result?.first.orEmpty(), result?.second == true)
+                    extraItems.ifEmpty { fetchRaw(client, buildUrl(base, path)) }
+                }.orEmpty()
+                name to items
             }
         }.awaitAll()
 
@@ -124,7 +118,7 @@ object StremioSubtitles {
         val seen = HashSet<String>()
         val perLanguage = HashMap<String, Int>()
         val out = ArrayList<Track>()
-        for ((name, items, usedHash) in ordered) {
+        for ((name, items) in ordered) {
             for (item in items) {
                 if (!seen.add(item.url)) continue
                 val key = item.lang.lowercase(Locale.ROOT)
@@ -140,8 +134,9 @@ object StremioSubtitles {
                     url = item.url,
                     addon = name,
                     label = label,
-                    hashMatched = usedHash,
+                    hashMatched = item.hashMatched,
                     releaseName = item.releaseName,
+                    orderIndex = number,
                 )
                 if (out.size >= MAX_TOTAL) return@coroutineScope out
             }
@@ -227,7 +222,9 @@ object StremioSubtitles {
             val id = o.get("id")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
             val releaseName = listOf("filename", "title", "label", "name")
                 .firstNotNullOfOrNull { key -> o.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } }
-            RawItem(id = id, lang = lang, url = url, releaseName = releaseName)
+            val hashMatched = o.get("matchedBy")?.takeIf { it.isJsonPrimitive }?.asString
+                .equals("moviehash", ignoreCase = true)
+            RawItem(id = id, lang = lang, url = url, releaseName = releaseName, hashMatched = hashMatched)
         }
     }
 

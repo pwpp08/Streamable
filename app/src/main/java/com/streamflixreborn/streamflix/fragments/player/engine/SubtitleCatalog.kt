@@ -133,7 +133,7 @@ object SubtitleCatalog {
                 .trim()
             val matchScore = when {
                 exact -> 2_000
-                stream != null -> SubtitleMatch.score(s, stream)
+                stream != null -> SubtitleMatch.score(s, stream).let { sc -> if (sc > 0) sc + 100 else sc }
                 else -> (if (s.subFromTrusted == "1") 5 else 0) + (if (s.subBad == "1") -50 else 0)
             }
             val qualityPenalty = (if (s.subHearingImpaired == "1" && !exact) -3 else 0) +
@@ -172,7 +172,8 @@ object SubtitleCatalog {
             val iso = normalizeIso(t.iso1 ?: LanguageMatcher.normalize(t.lang))
             val name = LanguageFlags.displayName(iso, t.lang)
             val releaseScore = stream?.let { scoreReleaseText(t.releaseName ?: t.label, it) } ?: 0
-            val score = (if (t.hashMatched) 1_500 else 0) + releaseScore
+            // Unhashed Stremio tracks sit below IMDb/release-matched OpenSubtitles entries and preserve server order.
+            val score = if (t.hashMatched) 1_500 + releaseScore else (-100 - t.orderIndex.coerceIn(0, 500)) + releaseScore
             val badge = if (t.hashMatched) "Hash match" else null
             val title = t.releaseName?.takeIf { it.isNotBlank() } ?: t.label
             val meta = if (t.hashMatched) "${t.addon} • Matched to file" else t.addon

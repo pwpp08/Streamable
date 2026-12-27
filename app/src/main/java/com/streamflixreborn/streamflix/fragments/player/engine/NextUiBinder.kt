@@ -98,8 +98,21 @@ class NextUiBinder(
         model.hasNext = hasNext
     }
 
+    /** Called when the viewer picks a server in the Compose Servers sheet. */
+    var onServerSelected: ((Video.Server) -> Unit)? = null
+
+    private var currentServers: List<Video.Server> = emptyList()
+    private var currentServerId: String? = null
+
     fun setServers(servers: List<Video.Server>, current: Video.Server?) {
-        model.showServerButton = servers.size > 1
+        val merged = if (current != null && servers.none { it.id == current.id }) {
+            listOf(current) + servers
+        } else {
+            servers
+        }
+        currentServers = merged
+        currentServerId = current?.id ?: currentServerId
+        model.showServerButton = merged.size > 1
         model.serverName = current?.name
     }
 
@@ -158,13 +171,32 @@ class NextUiBinder(
     // Pickers ------------------------------------------------------------------------------
 
     fun showServers() {
-        model.picker = Picker(
-            title = context.getString(R.string.player_settings_servers_title),
-            items = Settings.Server.list.map { server ->
+        val items = if (currentServers.isNotEmpty()) {
+            val counts = HashMap<String, Int>()
+            val totals = currentServers.groupingBy { it.name }.eachCount()
+            currentServers.map { server ->
+                val seen = counts.merge(server.name, 1, Int::plus) ?: 1
+                val displayName = if ((totals[server.name] ?: 1) > 1) "${server.name} #$seen" else server.name
+                val selected = server.id == currentServerId
+                PickerItem(label = displayName, selected = selected) {
+                    val custom = onServerSelected
+                    if (custom != null) {
+                        custom(server)
+                    } else {
+                        Settings.Server.list.firstOrNull { it.id == server.id }?.let(settings::selectServer)
+                    }
+                }
+            }
+        } else {
+            Settings.Server.list.map { server ->
                 PickerItem(label = server.name, selected = server.isSelected) {
                     settings.selectServer(server)
                 }
-            },
+            }
+        }
+        model.picker = Picker(
+            title = context.getString(R.string.player_settings_servers_title),
+            items = items,
         )
     }
 
