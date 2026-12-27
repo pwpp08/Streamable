@@ -230,6 +230,15 @@ class HomeMobileFragment : Fragment() {
             .find { it.name == Category.FAVORITE_TV_SHOWS }
             ?.also { it.name = getString(R.string.home_favorite_tv_shows) }
 
+        val specialNames = setOf(
+            Category.FEATURED,
+            getString(R.string.home_continue_watching),
+            getString(R.string.home_recently_watched),
+            getString(R.string.home_favorite_movies),
+            getString(R.string.home_favorite_tv_shows),
+        )
+        var assignedRanked = false
+
         appAdapter.submitList(
             categories
                 .filter { it.list.isNotEmpty() }
@@ -243,6 +252,12 @@ class HomeMobileFragment : Fragment() {
                                 is TvShow -> show.itemType = if (isRecentlyWatched) AppAdapter.Type.TV_SHOW_RECENTLY_WATCHED_MOBILE_ITEM else AppAdapter.Type.TV_SHOW_MOBILE_ITEM
                             }
                         }
+                    }
+                    category.isRanked = if (!assignedRanked && category.name !in specialNames) {
+                        assignedRanked = true
+                        true
+                    } else {
+                        false
                     }
                     category.itemSpacing = resources.getDimensionPixelSize(R.dimen.browse_row_item_gap)
                     category.itemType = when (category.name) {

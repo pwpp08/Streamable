@@ -44,7 +44,7 @@
         android:paddingBottom="@dimen/browse_row_gap"
         app:layout_behavior="@string/appbar_scrolling_view_behavior"
         app:layoutManager="androidx.recyclerview.widget.GridLayoutManager"
-        app:spanCount="3"
+        app:spanCount="2"
         tools:listitem="@layout/item_movie_grid_mobile" />
 
     <include

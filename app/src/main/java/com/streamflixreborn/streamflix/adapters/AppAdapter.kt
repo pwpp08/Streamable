@@ -98,6 +98,7 @@ class AppAdapter(
     var onEpisodeClickListener: ((Episode) -> Unit)? = null
     var onSeasonClickListener: ((Season) -> Unit)? = null
     var onProviderClickListener: ((Provider) -> Unit)? = null
+    var showRank: Boolean = false
     // ---------------------------------
     interface Item {
         var itemType: Type
@@ -598,6 +599,7 @@ class AppAdapter(
                 onMovieLongClickListener,
                 onMovieKeyListener,
                 isItemSelectedListener?.invoke(items[adjustedPosition]) == true,
+                rank = if (showRank && adjustedPosition in 0..9) adjustedPosition + 1 else 0,
             ) // Los listeners se manejan dentro del ViewHolder
             is PeopleViewHolder -> holder.bind(
                 items[adjustedPosition] as People
@@ -614,6 +616,7 @@ class AppAdapter(
                 onTvShowLongClickListener,
                 onTvShowKeyListener,
                 isItemSelectedListener?.invoke(items[adjustedPosition]) == true,
+                rank = if (showRank && adjustedPosition in 0..9) adjustedPosition + 1 else 0,
             ) // Los listeners se manejan dentro del ViewHolder
         }
 

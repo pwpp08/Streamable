@@ -4,10 +4,8 @@ import android.app.ActivityManager
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.ContentValues
 import android.content.Context
 import android.os.Build
-import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.streamflixreborn.streamflix.BuildConfig
@@ -15,14 +13,12 @@ import java.io.File
 import java.util.Date
 
 /**
- * Leaves a trace when the app dies, so a crash that happens at launch can be diagnosed without a computer:
- * the error goes to Download/Streamable/Streamflix-crash.txt and into a notification, and Android's own
- * record of why the previous runs ended (crash, native crash, killed...) goes to Streamflix-exits.txt.
+ * Leaves a trace inside app-private storage when the app dies, so a crash at launch can be diagnosed
+ * without cluttering the user's Downloads folder: the error goes to filesDir/last-crash.txt and into
+ * a notification, and Android's exit reasons go to filesDir/last-exits.txt.
  */
 object CrashReporter {
     private const val TAG = "CrashReporter"
-    private const val CRASH_FILE = "Streamflix-crash.txt"
-    private const val EXITS_FILE = "Streamflix-exits.txt"
     private const val CHANNEL = "crash_reports"
     private const val NOTIFICATION_ID = 7_297
     private const val MAX_CHARS = 12_000
@@ -36,12 +32,11 @@ object CrashReporter {
     }
 
     internal fun header(app: Context): String =
-        "StreamFlix ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n${Date()}\n"
+        "Streamable ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n${Date()}\n"
 
     private fun report(app: Application, thread: Thread, error: Throwable) {
         val text = (header(app) + "Thread: ${thread.name}\n\n" + Log.getStackTraceString(error)).take(MAX_CHARS)
         runCatching { File(app.filesDir, "last-crash.txt").writeText(text) }
-        runCatching { writeDownload(app, CRASH_FILE, text) }
         runCatching { notify(app, text) }
     }
 
@@ -55,7 +50,7 @@ object CrashReporter {
             NOTIFICATION_ID,
             NotificationCompat.Builder(app, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("StreamFlix closed unexpectedly")
+                .setContentTitle("Streamable closed unexpectedly")
                 .setContentText(firstLines.lineSequence().firstOrNull().orEmpty())
                 .setStyle(NotificationCompat.BigTextStyle().bigText(firstLines))
                 .setAutoCancel(true)
@@ -80,22 +75,7 @@ object CrashReporter {
                     }
                 }
             }
-            writeDownload(app, EXITS_FILE, out.toString().take(MAX_CHARS))
+            runCatching { File(app.filesDir, "last-exits.txt").writeText(out.toString().take(MAX_CHARS)) }
         }.onFailure { Log.w(TAG, "could not record exit reasons", it) }
-    }
-
-    internal fun writeDownload(context: Context, name: String, text: String) {
-        if (Build.VERSION.SDK_INT < 29) return
-        val resolver = context.contentResolver
-        runCatching {
-            resolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf(name))
-        }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Streamable")
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
-        resolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
     }
 }

@@ -42,7 +42,12 @@ object BrowseCards {
     fun bindRating(chip: TextView, rating: Double?, released: Calendar?) {
         if (!ReleaseStatus.isUnreleased(released) || released == null) {
             chip.backgroundTintList = null
-            chip.setTextColor(MaterialColors.getColor(chip, com.google.android.material.R.attr.colorOnSurface))
+            val colorAttr = if (chip.background == null) {
+                androidx.appcompat.R.attr.colorPrimary
+            } else {
+                com.google.android.material.R.attr.colorOnSurface
+            }
+            chip.setTextColor(MaterialColors.getColor(chip, colorAttr))
             bindRating(chip, rating)
             return
         }
@@ -162,6 +167,6 @@ object BrowseCards {
     fun gridSpanCount(context: Context): Int {
         val res = context.resources
         val minItem = res.getDimension(R.dimen.browse_grid_min_item_width) / res.displayMetrics.density
-        return max(3, (res.configuration.screenWidthDp / minItem).toInt())
+        return max(2, (res.configuration.screenWidthDp / minItem).toInt())
     }
 }

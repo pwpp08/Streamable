@@ -264,7 +264,7 @@ class PairingServer(
     private fun registerNsd(port: Int) {
         val nsd = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
         val info = NsdServiceInfo().apply {
-            serviceName = "StreamFlix $deviceName".take(60)
+            serviceName = "Streamable $deviceName".take(60)
             serviceType = PairingProtocol.SERVICE_TYPE
             setPort(port)
             setAttribute(PairingProtocol.ATTR_CODE_HASH, PairingCrypto.codeHash(code))

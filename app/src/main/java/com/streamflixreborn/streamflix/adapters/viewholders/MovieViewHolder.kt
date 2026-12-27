@@ -160,6 +160,7 @@ class MovieViewHolder(
         onMovieLongClick: ((Movie) -> Unit)? = null,
         onMovieKey: ((Movie, KeyEvent) -> Boolean)? = null,
         itemSelected: Boolean = false,
+        rank: Int = 0,
     ) {
         this.movie = movie
         this.onMovieClick = onMovieClick
@@ -168,7 +169,7 @@ class MovieViewHolder(
         this.itemSelected = itemSelected
 
         when (_binding) {
-            is ItemMovieMobileBinding -> displayMobileItem(_binding)
+            is ItemMovieMobileBinding -> displayMobileItem(_binding, rank)
             is ItemMovieTvBinding -> displayTvItem(_binding)
             is ItemMovieContinueWatchingMobileBinding -> displayContinueWatchingMobileItem(_binding)
             is ItemMovieContinueWatchingTvBinding -> displayContinueWatchingTvItem(_binding)
@@ -370,7 +371,7 @@ class MovieViewHolder(
         }
     }
 
-    private fun displayMobileItem(binding: ItemMovieMobileBinding) {
+    private fun displayMobileItem(binding: ItemMovieMobileBinding, rank: Int = 0) {
         bindMobileClicks(binding.root)
 
         BrowseCards.attachPress(binding.root)
@@ -381,6 +382,15 @@ class MovieViewHolder(
         }
         bindRibbons(binding.ivMovieFavoriteRibbon, binding.ivMovieWatchedRibbon)
         BrowseCards.bindMovieRating(binding.tvMovieRating, movie)
+
+        binding.tvRankNumber.apply {
+            if (rank > 0) {
+                text = rank.toString()
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.GONE
+            }
+        }
 
         binding.tvMovieQuality.apply {
             text = movie.quality ?: ""

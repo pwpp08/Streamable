@@ -97,6 +97,7 @@ class CategoryViewHolder(
             (layoutManager as? LinearLayoutManager)?.initialPrefetchItemCount = 4
             val categoryAdapter = (adapter as? AppAdapter) ?: AppAdapter().also { adapter = it }
             categoryAdapter.apply {
+                this.showRank = category.isRanked
                 this.onMovieClickListener = onMovieClick
                 this.onTvShowClickListener = onTvShowClick
                 this.onMovieLongClickListener = onMovieLongClick

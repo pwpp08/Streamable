@@ -112,6 +112,7 @@ class TvShowViewHolder(
         onTvShowLongClick: ((TvShow) -> Unit)? = null,
         onTvShowKey: ((TvShow, KeyEvent) -> Boolean)? = null,
         itemSelected: Boolean = false,
+        rank: Int = 0,
     ) {
         this.tvShow = tvShow
         this.onTvShowClick = onTvShowClick
@@ -120,7 +121,7 @@ class TvShowViewHolder(
         this.itemSelected = itemSelected
 
         when (_binding) {
-            is ItemTvShowMobileBinding -> displayMobileItem(_binding)
+            is ItemTvShowMobileBinding -> displayMobileItem(_binding, rank)
             is ItemTvShowTvBinding -> displayTvItem(_binding)
             is ItemTvShowGridMobileBinding -> displayGridMobileItem(_binding)
             is ItemTvShowGridBinding -> displayGridTvItem(_binding)
@@ -236,7 +237,7 @@ class TvShowViewHolder(
         }
     }
 
-    private fun displayMobileItem(binding: ItemTvShowMobileBinding) {
+    private fun displayMobileItem(binding: ItemTvShowMobileBinding, rank: Int = 0) {
         BrowseCards.attachPress(binding.root)
         binding.root.setOnClickListener {
             onTvShowClick?.let { listener ->
@@ -263,6 +264,14 @@ class TvShowViewHolder(
         setPoster(binding.ivTvShowPoster)
         bindRibbons(binding.ivTvShowFavoriteRibbon, binding.ivTvShowWatchedRibbon)
         BrowseCards.bindRating(binding.tvTvShowRating, tvShow.rating, tvShow.released)
+        binding.tvRankNumber.apply {
+            if (rank > 0) {
+                text = rank.toString()
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.GONE
+            }
+        }
         binding.tvTvShowQuality.apply {
             text = tvShow.quality ?: ""
             isVisible = !text.isNullOrEmpty()

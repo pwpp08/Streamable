@@ -116,7 +116,7 @@ class BackupController(
     // --- Option menus ---
 
     private fun exportJsonOptions() {
-        val fileName = "streamflix_${device}_backup_${timestamp()}.json"
+        val fileName = "streamable_${device}_backup_${timestamp()}.json"
         chooseTarget(
             R.string.backup_export_title, MIME_JSON, picker = { exportJsonLauncher.launch(fileName) },
             local = { launch { saveLocal(fileName, R.string.backup_export_title) { manager.exportUserData()?.toByteArray() } } },
@@ -125,7 +125,7 @@ class BackupController(
     }
 
     private fun exportZipOptions() {
-        val fileName = "streamflix_${device}_db_backup_${timestamp()}.zip"
+        val fileName = "streamable_${device}_db_backup_${timestamp()}.zip"
         chooseTarget(
             R.string.backup_db_export_option, MIME_ZIP, picker = { exportZipLauncher.launch(fileName) },
             local = { launch { saveLocal(fileName, R.string.backup_db_export_title) { manager.exportDatabaseZip() } } },
@@ -257,13 +257,13 @@ class BackupController(
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                         put(MediaStore.Downloads.MIME_TYPE, mime)
-                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/StreamFlix")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Streamable")
                     }
                     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         ?: error("Unable to create download entry")
                     resolver.openOutputStream(uri)?.use { it.write(data) } ?: error("Unable to open output stream")
                 }
-                host.toast(host.string(R.string.backup_export_saved_to, "Downloads/StreamFlix/$fileName"), long = true)
+                host.toast(host.string(R.string.backup_export_saved_to, "Downloads/Streamable/$fileName"), long = true)
             }.onFailure {
                 Log.e(tag, "Error writing backup to Downloads", it)
                 host.toast(R.string.backup_export_error_write, long = true)

@@ -12,7 +12,7 @@ import java.util.Locale
 
 /**
  * Where the time goes between pressing play and the first picture. Each start writes a few lines to
- * Download/Streamable/Streamflix-timing.txt (the last 25 starts), so slow starts can be looked at with real
+ * app-private filesDir/timing.txt (the last 25 starts), so slow starts can be looked at with real
  * numbers. Holds no links: addon messages that mention an address are dropped.
  */
 object StartTimeline {
@@ -82,7 +82,6 @@ object StartTimeline {
             val app = StreamFlixApp.instance
             val text = CrashReporter.header(app) + "\nNewest start first.\n\n" + all
             runCatching { File(app.filesDir, "timing.txt").writeText(text) }
-            CrashReporter.writeDownload(app, "Streamflix-timing.txt", text)
         }.onFailure { Log.w(TAG, "could not save the timing", it) }
     }
 }
