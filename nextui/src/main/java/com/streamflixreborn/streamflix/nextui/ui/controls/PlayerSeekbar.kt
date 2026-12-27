@@ -60,6 +60,7 @@ import androidx.media3.common.util.UnstableApi
 internal fun PlayerSeekbar(
     modifier: Modifier = Modifier,
     position: Float,
+    bufferedPosition: Float = 0f,
     duration: Float,
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit,
@@ -101,8 +102,9 @@ internal fun PlayerSeekbar(
     CompositionLocalProvider(value = LocalLayoutDirection provides LayoutDirection.Ltr) {
         SimpleSlider(
             modifier = focusModifier,
-            isFocused = isFocused,
+            isFocused = isFocused || isScrubbing,
             value = position,
+            bufferedValue = bufferedPosition,
             valueRange = 0f..(duration.takeIf { it > 0 } ?: 0f),
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
@@ -115,45 +117,61 @@ internal fun PlayerSeekbar(
 private fun SimpleSlider(
     modifier: Modifier = Modifier,
     value: Float,
+    bufferedValue: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     isFocused: Boolean = false,
 ) {
-    val thumbHeight by animateDpAsState(
-        targetValue = if (isFocused) 40.dp else 34.dp,
-        label = "thumbHeight",
+    val trackHeight by animateDpAsState(
+        targetValue = if (isFocused) 10.dp else 6.dp,
+        label = "trackHeight",
     )
+    val thumbSize by animateDpAsState(
+        targetValue = if (isFocused) 20.dp else 14.dp,
+        label = "thumbSize",
+    )
+    val activeColor = MaterialTheme.colorScheme.primary
     Slider(
-        value = value,
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive.coerceAtLeast(valueRange.start)),
         valueRange = valueRange,
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(36.dp),
         thumb = {
             Box(
                 modifier = Modifier
-                    .width(if (isFocused) 8.dp else 6.dp)
-                    .height(thumbHeight)
+                    .size(thumbSize)
+                    .shadow(elevation = if (isFocused) 4.dp else 1.dp, shape = CircleShape)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(activeColor),
             )
         },
         track = {
+            val total = valueRange.endInclusive
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp)
+                    .height(trackHeight)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)),
+                    .background(Color.White.copy(alpha = 0.22f)),
             ) {
-                if (valueRange.endInclusive > 0f) {
+                if (total > 0f && bufferedValue > 0f) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(fraction = (value / valueRange.endInclusive).coerceIn(0f, 1f))
-                            .height(12.dp)
+                            .fillMaxWidth(fraction = (bufferedValue / total).coerceIn(0f, 1f))
+                            .height(trackHeight)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .background(Color.White.copy(alpha = 0.38f)),
+                    )
+                }
+                if (total > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction = (value / total).coerceIn(0f, 1f))
+                            .height(trackHeight)
+                            .clip(CircleShape)
+                            .background(activeColor),
                     )
                 }
             }

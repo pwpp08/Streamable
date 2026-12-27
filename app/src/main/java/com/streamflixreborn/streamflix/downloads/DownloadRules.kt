@@ -10,10 +10,10 @@ object DownloadRules {
     const val SAVE_SPACE_MAX_HEIGHT = 720
 
     /** Servers whose stream is tried before giving up (IP/token-bound links fail at prepare time). */
-    const val MAX_STREAM_ATTEMPTS = 3
+    const val MAX_STREAM_ATTEMPTS = 6
 
     /** Upper bound on `getVideo` calls per download attempt, so dead servers can't stall it. */
-    const val MAX_RESOLUTIONS = 8
+    const val MAX_RESOLUTIONS = 12
 
     /**
      * Largest video size to download, as (width, height). A small tolerance keeps encodes such

@@ -38,13 +38,13 @@ class RetryingLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     }
 
     companion object {
-        const val MEDIA_RETRY_COUNT = 6
-        private const val BASE_DELAY_MS = 500L
-        private const val MAX_DELAY_MS = 4_000L
+        const val MEDIA_RETRY_COUNT = 3
+        private const val BASE_DELAY_MS = 300L
+        private const val MAX_DELAY_MS = 1_500L
         private val FATAL_MANIFEST_CODES = setOf(403, 404, 410)
         private val DEAD_LINK_CODES = setOf(400, 401, 403, 404, 410, 451)
 
-        /** 500, 1000, 2000, 4000, 4000 ... for errorCount 1, 2, 3 ... */
+        /** 300, 600, 1200, 1500 ... for errorCount 1, 2, 3 ... */
         fun backoffMs(errorCount: Int): Long {
             val shift = (errorCount - 1).coerceIn(0, 10)
             return (BASE_DELAY_MS shl shift).coerceAtMost(MAX_DELAY_MS)

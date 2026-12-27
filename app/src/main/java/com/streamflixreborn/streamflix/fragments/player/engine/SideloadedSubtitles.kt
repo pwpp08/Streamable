@@ -66,8 +66,16 @@ object SubtitleFileParser {
     private val ASS_OVERRIDE = Regex("""\{\\[^\}]*\}""")
     private val BLOCK_BREAK = Regex("\n{2,}")
 
-    /** UTF-8 when the bytes are valid UTF-8, otherwise the Windows-1252 most older subtitle files use. */
+    /** UTF-8/UTF-16 when a BOM or valid UTF-8 is present, otherwise the Windows-1252 most older subtitle files use. */
     fun decode(bytes: ByteArray): String {
+        if (bytes.size >= 2) {
+            if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            }
+            if (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            }
+        }
         val hasBom = bytes.size >= 3 &&
             bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
         val body = if (hasBom) bytes.copyOfRange(3, bytes.size) else bytes
@@ -160,6 +168,8 @@ class SideloadedSubtitles(
 
     var label: String? = null
         private set
+    var activeId: String? = null
+        private set
     val isActive get() = lines.isNotEmpty()
 
     private val ticker = object : Runnable {
@@ -178,11 +188,12 @@ class SideloadedSubtitles(
     }
     private var listening: Player? = null
 
-    fun show(subtitle: List<SubtitleLine>, name: String?) {
+    fun show(subtitle: List<SubtitleLine>, name: String?, id: String? = null) {
         val exo = player() ?: return
         if (subtitle.isEmpty()) return
         lines = subtitle
         label = name
+        activeId = id
         cues = HashMap()
         shown = emptyList()
         if (listening !== exo) {
@@ -195,6 +206,17 @@ class SideloadedSubtitles(
             .build()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+    }
+
+    /** Re-evaluates and renders the active cue immediately (used after live subtitle offset/sync changes). */
+    fun refreshNow() {
+        if (!isActive) return
+        handler.post {
+            if (!isActive) return@post
+            refresh(force = true)
+            handler.removeCallbacks(ticker)
+            handler.postDelayed(ticker, TICK_MS)
+        }
     }
 
     /** The player was replaced by another one: keep watching it, and keep the built-in subtitles off. */
@@ -215,6 +237,7 @@ class SideloadedSubtitles(
         if (lines.isEmpty()) return
         lines = emptyList()
         label = null
+        activeId = null
         shown = emptyList()
         handler.removeCallbacks(ticker)
         subtitleView()?.setCues(emptyList())
@@ -225,15 +248,16 @@ class SideloadedSubtitles(
         listening?.removeListener(listener)
         listening = null
         lines = emptyList()
+        activeId = null
     }
 
-    private fun refresh() {
+    private fun refresh(force: Boolean = false) {
         val exo = player() ?: return
         val view = subtitleView() ?: return
         // Same clock as the built-in subtitles: a positive offset delays the captions.
         val time = exo.currentPosition - SubtitleOffset.offsetMs
         val active = SubtitleFileParser.activeAt(lines, time)
-        if (active == shown && ++sinceResend < RESEND_EVERY) return
+        if (!force && active == shown && ++sinceResend < RESEND_EVERY) return
         sinceResend = 0
         shown = active
         view.setCues(active.map { line -> cues.getOrPut(line) { cueFor(line) } })
@@ -248,9 +272,9 @@ class SideloadedSubtitles(
     }
 
     private companion object {
-        const val TICK_MS = 120L
+        const val TICK_MS = 50L
 
         /** The player's own (empty) cue output must not leave a loaded subtitle blank. */
-        const val RESEND_EVERY = 8
+        const val RESEND_EVERY = 16
     }
 }

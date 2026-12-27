@@ -23,4 +23,22 @@
     <string name="skip_silence">Skip silence</string>
     <string name="open_in_external_player">Open in external player</string>
     <string name="picker_empty">Nothing to choose from</string>
+    <string name="subtitles_title">Subtitles</string>
+    <string name="subtitles_customize">Customize</string>
+    <string name="subtitles_close">CLOSE</string>
+    <string name="subtitles_off">Off</string>
+    <string name="subtitles_local_file">Local subtitle file…</string>
+    <string name="subtitles_search_hint">Search language…</string>
+    <string name="subtitles_loading">Loading subtitles…</string>
+    <string name="subtitles_empty">No subtitles found</string>
+    <string name="subtitles_sync_title">Subtitle sync</string>
+    <string name="subtitles_heard_audio">Heard audio</string>
+    <string name="subtitles_saw_caption">Saw caption</string>
+    <string name="subtitles_sync_hint">Tap “Heard audio” when spoken, then “Saw caption” when text appears.</string>
+    <string name="subtitles_reset">Reset</string>
+    <string name="subtitles_appearance_title">Appearance</string>
+    <string name="subtitles_text_size">Text size</string>
+    <string name="subtitles_position">Position</string>
+    <string name="subtitles_background">Background box</string>
+    <string name="subtitles_more_style">More style options</string>
 </resources>

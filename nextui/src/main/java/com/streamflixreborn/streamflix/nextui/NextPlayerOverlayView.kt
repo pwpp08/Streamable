@@ -65,6 +65,10 @@ class NextPlayerOverlayView @JvmOverloads constructor(
      * pill, and (TV only) the visible controls. Returns false when the host should leave the player.
      */
     fun handleBack(): Boolean {
+        if (model.subtitleSheet != null) {
+            model.subtitleSheet = null
+            return true
+        }
         if (model.picker != null) {
             model.picker = null
             return true
@@ -91,7 +95,7 @@ class NextPlayerOverlayView @JvmOverloads constructor(
 
     /** True while a sheet (audio, subtitles, speed, ...) is open. */
     val isSheetOpen: Boolean
-        get() = model.picker != null || model.speedSheetVisible
+        get() = model.subtitleSheet != null || model.picker != null || model.speedSheetVisible
 
     /** Gives the Compose tree D-pad focus (TV). */
     fun focusCompose(): Boolean = getChildAt(0).requestFocus()

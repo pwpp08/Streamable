@@ -78,8 +78,11 @@ object NetworkClient {
     }
 
     // Shared by every derived client (newBuilder() keeps them).
-    private val connectionPool = ConnectionPool(8, 5, TimeUnit.MINUTES)
-    private val dispatcher = Dispatcher().apply { maxRequestsPerHost = 8 }
+    private val connectionPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+    private val dispatcher = Dispatcher().apply {
+        maxRequests = 96
+        maxRequestsPerHost = 12
+    }
 
     /**
      * Fills browser-like defaults for headers the caller did not set. It is a network

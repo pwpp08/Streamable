@@ -146,6 +146,8 @@ object DownloadTracker {
 
     fun hasDownload(id: String): Boolean = synchronized(lock) { downloads.containsKey(id) }
 
+    private val autoRetries: MutableMap<String, Int> = ConcurrentHashMap()
+
     // --- Media3 listener ---------------------------------------------------------------------
 
     private val listener = object : DownloadManager.Listener {
@@ -162,6 +164,24 @@ object DownloadTracker {
                 if (download.state == Download.STATE_FAILED) failures[download.request.id] = finalException?.message
                 else failures.remove(download.request.id)
                 old
+            }
+            val id = download.request.id
+            if (download.state == Download.STATE_COMPLETED) {
+                autoRetries.remove(id)
+            }
+            if (download.state == Download.STATE_FAILED && download.bytesDownloaded == 0L) {
+                val context = appContext
+                val meta = DownloadMetadata.decode(download.request.data)
+                val triedCount = (meta?.triedServers.orEmpty() + listOfNotNull(meta?.server)).distinct().size
+                val alreadyRetried = autoRetries[id] ?: 0
+                if (context != null && meta != null && triedCount < 3 && alreadyRetried < triedCount + 1) {
+                    autoRetries[id] = alreadyRetried + 1
+                    Log.i(TAG, "auto-retrying failed download $id on next server (attempt ${alreadyRetried + 1})")
+                    val item = toItem(download, downloadManager.notMetRequirements, finalException?.message)
+                    mainHandler.post { DownloadStarter.retry(context, item) }
+                    publish()
+                    return
+                }
             }
             if (previous == null || !previous.isTerminalState) notifyTerminal(download)
             publish()

@@ -159,11 +159,13 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
     )
 
     val overlayView = when {
+        model.subtitleSheet != null -> OverlayView.SUBTITLES
         model.picker != null -> OverlayView.PICKER
         model.speedSheetVisible -> OverlayView.PLAYBACK_SPEED
         else -> null
     }
     val dismissOverlay = {
+        model.subtitleSheet = null
         model.picker = null
         model.speedSheetVisible = false
     }
@@ -369,8 +371,12 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
                             },
                             onPictureInPictureClick = callbacks::onPictureInPicture,
                             onPlaybackSpeedClick = { model.speedSheetVisible = true },
-                            onSeek = seekGestureState::onSeek,
+                            onSeek = { pos ->
+                                controlsVisibilityState.showControls()
+                                seekGestureState.onSeek(pos)
+                            },
                             onSeekEnd = seekGestureState::onSeekEnd,
+                            scrubPositionMs = seekGestureState.scrubPositionMs,
                         )
                     }
                 }
@@ -434,6 +440,7 @@ private fun NextUiContent(player: Player, model: NextUiModel, callbacks: NextUiC
             player = player,
             overlayView = overlayView,
             picker = model.picker,
+            subtitleSheet = model.subtitleSheet,
             onDismiss = dismissOverlay,
         )
 

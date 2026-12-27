@@ -151,24 +151,38 @@ class PlayerMobileFragment : Fragment() {
     private fun maybeFetchAutoSubtitle() {
         // A remembered choice (including "off") beats fetching one automatically.
         if (subtitleRecall.hadMemory) return
-        autoSubtitleFetch.next(sideloadedSubtitles.isActive)?.let { viewModel.downloadSubtitle(it) }
+        autoSubtitleFetch.next(sideloadedSubtitles.isActive)?.let {
+            viewModel.downloadSubtitle(it)
+            return
+        }
+        autoSubtitleFetch.nextStremioFallback(sideloadedSubtitles.isActive)?.let {
+            viewModel.downloadStremioSubtitle(it)
+        }
     }
 
     /**
-     * A subtitle picked from OpenSubtitles / SubDL is drawn over the video; the stream itself is
+     * A subtitle picked from OpenSubtitles / Stremio / SubDL is drawn over the video; the stream itself is
      * left alone (no reload, no server change, no seek).
      */
-    private fun showSideloadedSubtitle(uri: Uri, name: String?) {
+    private fun showSideloadedSubtitle(uri: Uri, name: String?, catalogId: String? = null) {
         viewLifecycleOwner.lifecycleScope.launch {
             val appContext = requireContext().applicationContext
             val lines = withContext(Dispatchers.IO) { readSubtitleFile(appContext, uri) }
             if (_binding == null) return@launch
             if (lines.isEmpty()) {
+                if (::nextUi.isInitialized) {
+                    nextUi.downloadingSubtitleId = null
+                    nextUi.refreshSubtitleSheetIfOpen()
+                }
                 Toast.makeText(requireContext(), R.string.player_subtitle_unsupported, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            sideloadedSubtitles.show(lines, name)
+            sideloadedSubtitles.show(lines, name, catalogId)
             subtitleRecall.onFileShown(uri, name)
+            if (::nextUi.isInitialized) {
+                nextUi.downloadingSubtitleId = null
+                nextUi.refreshSubtitleSheetIfOpen()
+            }
             showPlayerMessage(name ?: getString(R.string.player_subtitle_loaded))
         }
     }
@@ -517,13 +531,41 @@ class PlayerMobileFragment : Fragment() {
 
                     PlayerViewModel.SubtitleState.DownloadingOpenSubtitle -> {}
                     is PlayerViewModel.SubtitleState.SuccessDownloadingOpenSubtitle -> {
-                        val label = state.subtitle.subFileName ?: state.subtitle.languageName
+                        val label = (state.subtitle.subFileName ?: state.subtitle.languageName)
+                            ?.removePrefix(com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.EXACT_PREFIX)
+                        val id = state.subtitle.idSubtitleFile?.takeIf { it.isNotBlank() }?.let { "os:$it" }
+                            ?: "os:${state.subtitle.subDownloadLink.hashCode()}"
                         UserPreferences.subtitleName = (state.subtitle.languageName ?: label.orEmpty()).substringBefore(" ")
-                        showSideloadedSubtitle(state.uri, label)
+                        showSideloadedSubtitle(state.uri, label, id)
                     }
 
                     is PlayerViewModel.SubtitleState.FailedDownloadingOpenSubtitle -> {
+                        if (::nextUi.isInitialized) {
+                            nextUi.downloadingSubtitleId = null
+                            nextUi.refreshSubtitleSheetIfOpen()
+                        }
                         Toast.makeText(requireContext(), "${state.subtitle.subFileName}: ${state.error.message}", Toast.LENGTH_LONG).show()
+                    }
+
+                    is PlayerViewModel.SubtitleState.DownloadingStremioSubtitle -> {
+                        if (::nextUi.isInitialized) {
+                            nextUi.downloadingSubtitleId = state.track.id
+                            nextUi.refreshSubtitleSheetIfOpen()
+                        }
+                    }
+
+                    is PlayerViewModel.SubtitleState.SuccessDownloadingStremioSubtitle -> {
+                        val label = state.track.releaseName ?: state.track.label
+                        UserPreferences.subtitleName = label.substringBefore(" ")
+                        showSideloadedSubtitle(state.uri, label, state.track.id)
+                    }
+
+                    is PlayerViewModel.SubtitleState.FailedDownloadingStremioSubtitle -> {
+                        if (::nextUi.isInitialized) {
+                            nextUi.downloadingSubtitleId = null
+                            nextUi.refreshSubtitleSheetIfOpen()
+                        }
+                        Toast.makeText(requireContext(), "${state.track.label}: ${state.error.message}", Toast.LENGTH_LONG).show()
                     }
 
                     is PlayerViewModel.SubtitleState.SuccessSubDLSubtitles -> {
@@ -534,13 +576,41 @@ class PlayerMobileFragment : Fragment() {
                     PlayerViewModel.SubtitleState.DownloadingSubDLSubtitle -> {}
                     is PlayerViewModel.SubtitleState.SuccessDownloadingSubDLSubtitle -> {
                         val label = state.subtitle.releaseName ?: state.subtitle.name
+                        val id = state.subtitle.url?.let { "subdl:${it.hashCode()}" }
                         UserPreferences.subtitleName = (label ?: "").substringBefore(" ")
-                        showSideloadedSubtitle(state.uri, label)
+                        showSideloadedSubtitle(state.uri, label, id)
                     }
 
                     is PlayerViewModel.SubtitleState.FailedDownloadingSubDLSubtitle -> {
+                        if (::nextUi.isInitialized) {
+                            nextUi.downloadingSubtitleId = null
+                            nextUi.refreshSubtitleSheetIfOpen()
+                        }
                         Toast.makeText(requireContext(), "${state.subtitle.name}: ${state.error.message}", Toast.LENGTH_LONG).show()
                     }
+                }
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.subtitleCatalog.flowWithLifecycle(lifecycle, Lifecycle.State.CREATED).collect { groups ->
+                val stremioTracks = groups.flatMap { it.entries }
+                    .filterIsInstance<com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Entry.Stremio>()
+                    .map { it.track }
+                autoSubtitleFetch.onStremioResults(stremioTracks)
+                if (::nextUi.isInitialized) {
+                    nextUi.catalogGroups = groups
+                    nextUi.refreshSubtitleSheetIfOpen()
+                }
+                maybeFetchAutoSubtitle()
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.subtitlesLoading.flowWithLifecycle(lifecycle, Lifecycle.State.CREATED).collect { loading ->
+                if (::nextUi.isInitialized) {
+                    nextUi.subtitlesLoading = loading
+                    nextUi.refreshSubtitleSheetIfOpen()
                 }
             }
         }
@@ -689,9 +759,53 @@ class PlayerMobileFragment : Fragment() {
             ui.sideloadedLabel = {
                 if (sideloadedSubtitles.isActive) sideloadedSubtitles.label ?: getString(R.string.player_subtitle_loaded) else null
             }
+            ui.sideloadedId = {
+                if (sideloadedSubtitles.isActive) sideloadedSubtitles.activeId else null
+            }
+            ui.catalogGroups = viewModel.subtitleCatalog.value
+            ui.subtitlesLoading = viewModel.subtitlesLoading.value
             ui.onSubtitlesOff = {
                 sideloadedSubtitles.clear()
                 autoSubtitleFetch.stop()
+            }
+            ui.onSelectCatalogEntry = { entry ->
+                ui.downloadingSubtitleId = entry.id
+                ui.refreshSubtitleSheetIfOpen()
+                when (entry) {
+                    is com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Entry.Embedded -> {}
+                    is com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Entry.OpenSubtitle ->
+                        viewModel.downloadSubtitle(entry.subtitle)
+                    is com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Entry.Stremio ->
+                        viewModel.downloadStremioSubtitle(entry.track)
+                    is com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Entry.SubDl ->
+                        viewModel.downloadSubDLSubtitle(entry.subtitle)
+                }
+            }
+            ui.onPickLocalSubtitle = {
+                pickLocalSubtitle.launch(
+                    arrayOf("text/plain", "text/vtt", "application/x-subrip", "application/octet-stream")
+                )
+            }
+            ui.onApplySubtitleOffset = { _ ->
+                if (sideloadedSubtitles.isActive) {
+                    sideloadedSubtitles.refreshNow()
+                } else if (::player.isInitialized) {
+                    player.seekTo(player.currentPosition)
+                }
+            }
+            ui.onSubtitleStyleChanged = {
+                SubtitleStyler.apply(_binding?.pvPlayer?.subtitleView)
+            }
+            ui.currentPositionMs = {
+                if (::player.isInitialized) player.currentPosition.coerceAtLeast(0L) else 0L
+            }
+        }
+        binding.settings.onSubtitleOffsetChanged = { _ ->
+            if (sideloadedSubtitles.isActive) {
+                sideloadedSubtitles.refreshNow()
+                true
+            } else {
+                false
             }
         }
         binding.nextUi.callbacks = object : NextUiCallbacks() {

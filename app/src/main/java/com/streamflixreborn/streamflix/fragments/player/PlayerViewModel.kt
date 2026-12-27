@@ -66,6 +66,12 @@ class PlayerViewModel(
     private val _subtitleState = MutableSharedFlow<SubtitleState>()
     val subtitleState: SharedFlow<SubtitleState> = _subtitleState
 
+    private val _subtitleCatalog = MutableStateFlow<List<com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Group>>(emptyList())
+    val subtitleCatalog: kotlinx.coroutines.flow.StateFlow<List<com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.Group>> = _subtitleCatalog
+
+    private val _subtitlesLoading = MutableStateFlow(true)
+    val subtitlesLoading: kotlinx.coroutines.flow.StateFlow<Boolean> = _subtitlesLoading
+
     private val _playPreviousOrNextEpisode = MutableSharedFlow<Video.Type.Episode>()
     val playPreviousOrNextEpisode: SharedFlow<Video.Type.Episode> = _playPreviousOrNextEpisode
 
@@ -156,24 +162,6 @@ class PlayerViewModel(
         com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs = 0
         loadSources()
         getSubtitles(videoType)
-    }
-
-    /** Subtitles from Stremio subtitle addons, asked for as soon as the player opens so they are ready at the first frame. */
-    private val addonSubtitles by lazy {
-        viewModelScope.async(Dispatchers.IO) {
-            runCatching { com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetch(videoType) }.getOrDefault(emptyList())
-        }
-    }
-
-    init {
-        addonSubtitles.start()
-    }
-
-    private suspend fun withAddonSubtitles(video: Video): Video {
-        val extra = kotlinx.coroutines.withTimeoutOrNull(3_500L) { addonSubtitles.await() }.orEmpty()
-        if (extra.isEmpty()) return video
-        val known = video.subtitles.map { it.file }.toSet()
-        return video.copy(subtitles = video.subtitles + extra.filter { it.file !in known })
     }
 
     /**
@@ -1000,7 +988,7 @@ class PlayerViewModel(
         QualityMemory.currentServer = server.name
         Log.d(TAG, "playing ${server.name} (failover=$failover)")
         StartTimeline.mark("starting on ${server.name}${if (failover) " (failover)" else ""}")
-        _state.emit(State.SuccessLoadingVideo(prepareVideo(withAddonSubtitles(video)), server, failover))
+        _state.emit(State.SuccessLoadingVideo(prepareVideo(video), server, failover))
         startQualityUpgrade(video, server)
     }
 
@@ -1156,7 +1144,27 @@ class PlayerViewModel(
 
     fun getSubtitles(videoType: Video.Type) = viewModelScope.launch(Dispatchers.IO) {
         _subtitleState.emit(SubtitleState.Loading)
+        _subtitlesLoading.value = true
         val spoken = UserPreferences.spokenLanguages
+        val pendingSources = AtomicInteger(3)
+        fun markSourceDone() {
+            if (pendingSources.decrementAndGet() <= 0) _subtitlesLoading.value = false
+        }
+
+        launch {
+            try {
+                val tracks = com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetchTracks(videoType)
+                Log.d(TAG, "StremioSubtitles: ${tracks.size} tracks")
+                synchronized(subtitleLock) {
+                    stremioTracks = mergeStremioTracks(stremioTracks, tracks)
+                }
+                rebuildSubtitleCatalog()
+            } catch (e: Exception) {
+                Log.w(TAG, "StremioSubtitles failed: ${e.message}")
+            } finally {
+                markSourceDone()
+            }
+        }
 
         launch {
             try {
@@ -1192,14 +1200,20 @@ class PlayerViewModel(
                             )
                         }
                     }
-                }.sortedWith(compareBy({ it.languageName }, { it.subDownloadsCnt }))
+                }.sortedWith(
+                    compareBy<OpenSubtitles.Subtitle> { it.languageName }
+                        .thenByDescending { it.subDownloadsCnt?.toLongOrNull() ?: 0L },
+                )
 
                 Log.d(TAG, "OpenSubtitles: ${subtitles.size} results")
                 synchronized(subtitleLock) { openSubtitles = subtitles }
                 emitOpenSubtitles()
+                rebuildSubtitleCatalog()
             } catch (e: Exception) {
                 Log.e(TAG, "OpenSubtitles failed: ", e)
                 _subtitleState.emit(SubtitleState.FailedOpenSubtitles(e))
+            } finally {
+                markSourceDone()
             }
         }
 
@@ -1225,18 +1239,52 @@ class PlayerViewModel(
                 }
 
                 Log.d(TAG, "SubDL: ${subtitles.size} results")
+                synchronized(subtitleLock) { subDlSubtitles = subtitles }
                 _subtitleState.emit(SubtitleState.SuccessSubDLSubtitles(subtitles))
+                rebuildSubtitleCatalog()
             } catch (e: Exception) {
                 Log.e(TAG, "SubDL failed: ", e)
                 _subtitleState.emit(SubtitleState.FailedSubDLSubtitles(e))
+            } finally {
+                markSourceDone()
             }
         }
     }
 
     private val subtitleLock = Any()
     private var openSubtitles: List<OpenSubtitles.Subtitle>? = null
+    private var stremioTracks: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track> = emptyList()
+    private var subDlSubtitles: List<SubDL.Subtitle> = emptyList()
     private var subtitleStream: com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream? = null
     private var subtitleStreamKey: String? = null
+
+    private fun mergeStremioTracks(
+        existing: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>,
+        incoming: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>,
+    ): List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track> {
+        val byUrl = LinkedHashMap<String, com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>()
+        // Hash-matched incoming tracks go first.
+        incoming.filter { it.hashMatched }.forEach { byUrl[it.url] = it }
+        existing.filter { it.hashMatched }.forEach { byUrl.putIfAbsent(it.url, it) }
+        incoming.filterNot { it.hashMatched }.forEach { byUrl.putIfAbsent(it.url, it) }
+        existing.filterNot { it.hashMatched }.forEach { byUrl.putIfAbsent(it.url, it) }
+        return byUrl.values.toList()
+    }
+
+    private fun rebuildSubtitleCatalog() {
+        val (os, stremio, subdl, stream) = synchronized(subtitleLock) {
+            listOf(openSubtitles, stremioTracks, subDlSubtitles, subtitleStream)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val catalog = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleCatalog.build(
+            openSubtitles = (os as? List<OpenSubtitles.Subtitle>).orEmpty(),
+            stremioTracks = stremio as List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>,
+            subDlSubtitles = subdl as List<SubDL.Subtitle>,
+            stream = stream as? com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.Stream,
+            spokenLanguages = UserPreferences.spokenLanguages,
+        )
+        _subtitleCatalog.value = catalog
+    }
 
     /** The search results, best fit for the playing file first once that file is known. */
     private suspend fun emitOpenSubtitles() {
@@ -1269,13 +1317,14 @@ class PlayerViewModel(
             val release = serverSrc?.let { com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(it) }
                 ?: com.streamflixreborn.streamflix.torrent.StremioAddons.releaseOf(url)
             val hashed = com.streamflixreborn.streamflix.fragments.player.engine.SubtitleMatch.movieHash(url, headers)
-            var exact = emptyList<OpenSubtitles.Subtitle>()
-            if (hashed != null) {
-                val imdb = when (val t = videoType) {
-                    is Video.Type.Movie -> t.imdbId
-                    is Video.Type.Episode -> t.tvShow.imdbId
-                }?.removePrefix("tt")?.trimStart('0')
-                exact = runCatching {
+            val imdb = when (val t = videoType) {
+                is Video.Type.Movie -> t.imdbId
+                is Video.Type.Episode -> t.tvShow.imdbId
+            }?.removePrefix("tt")?.trimStart('0')
+
+            val exactDeferred = async {
+                if (hashed == null) emptyList()
+                else runCatching {
                     OpenSubtitles.search(
                         subLanguageId = OpenSubtitles.subLanguageIds(UserPreferences.spokenLanguages),
                         movieHash = hashed.first,
@@ -1286,7 +1335,23 @@ class PlayerViewModel(
                         (imdb.isNullOrEmpty() || it.idMovieImdb.isNullOrEmpty() || it.idMovieImdb.trimStart('0') == imdb ||
                             it.seriesIMDBParent?.trimStart('0') == imdb)
                 }
-                Log.d(TAG, "subtitles: ${exact.size} made for this exact file")
+            }
+            val stremioHashedDeferred = async {
+                if (hashed == null && release.isNullOrBlank()) emptyList()
+                else runCatching {
+                    com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetchTracks(
+                        type = videoType,
+                        videoHash = hashed?.first,
+                        videoSize = hashed?.second,
+                        filename = release,
+                    )
+                }.getOrDefault(emptyList())
+            }
+
+            val exact = exactDeferred.await()
+            val stremioHashed = stremioHashedDeferred.await()
+            if (hashed != null) {
+                Log.d(TAG, "subtitles: ${exact.size} exact OpenSubtitles, ${stremioHashed.count { it.hashMatched }} hash-matched Stremio")
             }
             synchronized(subtitleLock) {
                 if (subtitleStreamKey != url) return@launch
@@ -1295,8 +1360,12 @@ class PlayerViewModel(
                     val ids = exact.mapNotNull { it.idSubtitleFile }.toSet()
                     openSubtitles = exact + openSubtitles.orEmpty().filter { it.idSubtitleFile !in ids }
                 }
+                if (stremioHashed.isNotEmpty()) {
+                    stremioTracks = mergeStremioTracks(stremioTracks, stremioHashed)
+                }
             }
             emitOpenSubtitles()
+            rebuildSubtitleCatalog()
         }
     }
 
@@ -1310,6 +1379,18 @@ class PlayerViewModel(
         } catch (e: Exception) {
             Log.e(TAG, "OpenSubtitles download failed: ", e)
             _subtitleState.emit(SubtitleState.FailedDownloadingOpenSubtitle(e, subtitle))
+        }
+    }
+
+    fun downloadStremioSubtitle(track: com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track) = viewModelScope.launch(Dispatchers.IO) {
+        _subtitleState.emit(SubtitleState.DownloadingStremioSubtitle(track))
+        try {
+            val hint = track.releaseName ?: "${track.label}.srt"
+            val uri = com.streamflixreborn.streamflix.torrent.StremioSubtitles.download(track.url, hint)
+            _subtitleState.emit(SubtitleState.SuccessDownloadingStremioSubtitle(track, uri))
+        } catch (e: Exception) {
+            Log.e(TAG, "Stremio subtitle download failed: ", e)
+            _subtitleState.emit(SubtitleState.FailedDownloadingStremioSubtitle(e, track))
         }
     }
 
@@ -1358,6 +1439,10 @@ class PlayerViewModel(
         data object DownloadingOpenSubtitle : SubtitleState()
         data class SuccessDownloadingOpenSubtitle(val subtitle: OpenSubtitles.Subtitle, val uri: Uri) : SubtitleState()
         data class FailedDownloadingOpenSubtitle(val error: Exception, val subtitle: OpenSubtitles.Subtitle) : SubtitleState()
+
+        data class DownloadingStremioSubtitle(val track: com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track) : SubtitleState()
+        data class SuccessDownloadingStremioSubtitle(val track: com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track, val uri: Uri) : SubtitleState()
+        data class FailedDownloadingStremioSubtitle(val error: Exception, val track: com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track) : SubtitleState()
 
         data class SuccessSubDLSubtitles(val subtitles: List<SubDL.Subtitle>) : SubtitleState()
         data class FailedSubDLSubtitles(val error: Exception) : SubtitleState()

@@ -82,13 +82,16 @@ fun BoxScope.OverlayView(
         },
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = androidx.compose.ui.graphics.Color(0xEB131814),
+            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)),
+            tonalElevation = 0.dp,
             modifier = modifier
                 .then(
                     other = if (configuration.isPortrait) {
                         Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight(fraction = 0.45f)
+                            .fillMaxHeight(fraction = 0.48f)
                     } else {
                         Modifier
                             .fillMaxWidth(fraction = 0.45f)

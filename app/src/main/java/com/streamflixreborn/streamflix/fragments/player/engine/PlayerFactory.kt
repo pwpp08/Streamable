@@ -116,7 +116,12 @@ object PlayerFactory {
     fun buildLoadControl(context: Context, profile: Profile, standby: Boolean = false): DefaultLoadControl {
         val lowMemory = isLowMemoryDevice(context)
         return DefaultLoadControl.Builder()
-            .setBufferDurationsMs(profile.minBufferMs, profile.maxBufferMs, if (profile == Profile.LOW_MEMORY) 2_500 else 1_500, 8_000)
+            .setBufferDurationsMs(
+                profile.minBufferMs,
+                profile.maxBufferMs,
+                if (profile == Profile.LOW_MEMORY) 2_000 else 1_200,
+                if (profile == Profile.LOW_MEMORY) 4_000 else 3_000,
+            )
             .setTargetBufferBytes(targetBufferBytes(heapMb(context), profile, standby))
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(if (lowMemory) 0 else 10_000, !lowMemory)
@@ -168,6 +173,7 @@ object PlayerFactory {
             .setLoadControl(loadControlFor(context, profile, limit))
             .setTrackSelector(buildTrackSelector(context))
             .setBandwidthMeter(bandwidthMeter(context))
+            .setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)

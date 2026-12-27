@@ -4,13 +4,14 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.streamflixreborn.streamflix.nextui.Picker
 import com.streamflixreborn.streamflix.nextui.R
+import com.streamflixreborn.streamflix.nextui.SubtitleSheetModel
 import com.streamflixreborn.streamflix.nextui.extensions.noRippleClickable
 
 @Composable
@@ -32,6 +34,7 @@ fun BoxScope.OverlayShowView(
     player: Player,
     overlayView: OverlayView?,
     picker: Picker?,
+    subtitleSheet: SubtitleSheetModel?,
     onDismiss: () -> Unit,
 ) {
     // Scrim that closes the open sheet when tapped outside of it.
@@ -39,7 +42,7 @@ fun BoxScope.OverlayShowView(
         modifier = Modifier
             .matchParentSize()
             .then(
-                other = if (overlayView != null) {
+                other = if (overlayView != null && overlayView != OverlayView.SUBTITLES) {
                     Modifier.noRippleClickable(onClick = onDismiss)
                 } else {
                     Modifier
@@ -53,13 +56,19 @@ fun BoxScope.OverlayShowView(
         onDismiss = onDismiss,
     )
 
+    SubtitleSheet(
+        show = overlayView == OverlayView.SUBTITLES,
+        model = subtitleSheet,
+        onDismiss = onDismiss,
+    )
+
     PlaybackSpeedSelectorView(
         show = overlayView == OverlayView.PLAYBACK_SPEED,
         player = player,
     )
 }
 
-/** Radio list sheet used for audio, subtitles, servers and quality. */
+/** Radio list sheet used for audio, servers and quality. */
 @Composable
 private fun BoxScope.PickerView(show: Boolean, picker: Picker?, onDismiss: () -> Unit) {
     // Keep the last content around so the sheet can animate out.
@@ -71,21 +80,20 @@ private fun BoxScope.PickerView(show: Boolean, picker: Picker?, onDismiss: () ->
         show = show,
         title = content.title,
     ) {
-        Column(
-            modifier = Modifier
-                .verticalScroll(state = rememberScrollState())
-                .padding(bottom = 24.dp)
-                .padding(horizontal = 24.dp)
-                .selectableGroup(),
+        LazyColumn(
+            modifier = Modifier.selectableGroup(),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp),
         ) {
             if (content.items.isEmpty()) {
-                Text(
-                    text = content.emptyText ?: stringResource(R.string.picker_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
+                item(key = "__empty__") {
+                    Text(
+                        text = content.emptyText ?: stringResource(R.string.picker_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
             }
-            content.items.forEach { item ->
+            items(content.items) { item ->
                 RadioButtonRow(
                     selected = item.selected,
                     text = item.label,
@@ -95,17 +103,26 @@ private fun BoxScope.PickerView(show: Boolean, picker: Picker?, onDismiss: () ->
                     },
                 )
             }
-            if (content.actions.isNotEmpty()) Spacer(modifier = Modifier.size(16.dp))
-            content.actions.forEach { action ->
+            if (content.actions.isNotEmpty()) {
+                item(key = "__actions_spacer__") { Spacer(modifier = Modifier.size(16.dp)) }
+                items(content.actions) { action ->
+                    FilledTonalButton(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        onClick = {
+                            if (action.dismiss) onDismiss()
+                            action.onClick()
+                        },
+                    ) { Text(text = action.label) }
+                }
+            }
+            item(key = "__close__") {
+                Spacer(modifier = Modifier.size(12.dp))
                 FilledTonalButton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    onClick = {
-                        if (action.dismiss) onDismiss()
-                        action.onClick()
-                    },
-                ) { Text(text = action.label) }
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onDismiss,
+                ) { Text(text = stringResource(R.string.subtitles_close)) }
             }
         }
     }
@@ -116,5 +133,6 @@ val Configuration.isPortrait: Boolean
 
 enum class OverlayView {
     PICKER,
+    SUBTITLES,
     PLAYBACK_SPEED,
 }

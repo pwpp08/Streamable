@@ -32,6 +32,62 @@ class Picker(
     val emptyText: String? = null,
 )
 
+/** One subtitle track row inside a language group in the Cinejoy-style subtitle sheet. */
+class SubtitleTrackUi(
+    val id: String,
+    val title: String,
+    val meta: String? = null,
+    val badge: String? = null,
+    val selected: Boolean = false,
+    val loading: Boolean = false,
+    val onSelect: () -> Unit,
+)
+
+/** One language group row (flag + name + count + chevron) in the subtitle sheet. */
+class SubtitleLanguageUi(
+    val code: String,
+    val name: String,
+    val flag: String,
+    val count: Int,
+    val hasSelected: Boolean = false,
+    val tracks: List<SubtitleTrackUi> = emptyList(),
+)
+
+/** Live subtitle offset & 2-tap sync actions inside Customize. */
+class SubtitleSyncState(
+    val offsetMs: Long,
+    val pendingPrompt: String? = null,
+    val onHeardAudio: () -> Unit,
+    val onSawCaption: () -> Unit,
+    val onNudgeMs: (Long) -> Unit,
+    val onResetOffset: () -> Unit,
+)
+
+/** Quick appearance customization inside Customize. */
+class SubtitleStyleState(
+    val textSizePercent: Int,
+    val marginDp: Int,
+    val presetIndex: Int,
+    val presetNames: List<String>,
+    val backgroundEnabled: Boolean,
+    val onTextSizeStep: (Int) -> Unit,
+    val onMarginStep: (Int) -> Unit,
+    val onSelectPreset: (Int) -> Unit,
+    val onToggleBackground: () -> Unit,
+    val onOpenAdvancedStyle: () -> Unit,
+)
+
+/** Full model for the Cinejoy-style translucent Subtitles & Customize sheet. */
+class SubtitleSheetModel(
+    val isOff: Boolean,
+    val isLoading: Boolean,
+    val languages: List<SubtitleLanguageUi>,
+    val sync: SubtitleSyncState,
+    val style: SubtitleStyleState,
+    val onTurnOff: () -> Unit,
+    val onLocalFile: () -> Unit,
+)
+
 /** The "Up next" card shown near the end of an episode. */
 class UpNext(
     val label: String,
@@ -81,6 +137,7 @@ class NextUiModel {
     var upNext by mutableStateOf<UpNext?>(null)
     var upNextPoster by mutableStateOf<Bitmap?>(null)
     var picker by mutableStateOf<Picker?>(null)
+    var subtitleSheet by mutableStateOf<SubtitleSheetModel?>(null)
     var isPictureInPictureSupported by mutableStateOf(false)
     var isInPictureInPictureMode by mutableStateOf(false)
     var initialContentScale by mutableStateOf(VideoContentScale.AUTO)

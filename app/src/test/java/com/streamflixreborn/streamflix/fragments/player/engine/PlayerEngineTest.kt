@@ -35,7 +35,7 @@ class PlayerEngineTest {
 
     @Test
     fun `retry backoff doubles up to four seconds`() {
-        assertEquals(listOf(500L, 1000L, 2000L, 4000L, 4000L, 4000L), (1..6).map(RetryingLoadErrorPolicy::backoffMs))
+        assertEquals(listOf(300L, 600L, 1200L, 1500L, 1500L, 1500L), (1..6).map(RetryingLoadErrorPolicy::backoffMs))
     }
 
     @Test

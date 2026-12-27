@@ -62,12 +62,14 @@ fun ControlsBottomView(
     onSeek: (Long) -> Unit,
     onSeekEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    scrubPositionMs: Long? = null,
 ) {
     val systemBarsPadding = WindowInsets.systemBars.union(
         WindowInsets.displayCutout,
     ).asPaddingValues()
     val isTv = LocalIsTv.current
     var showRemainingTime by remember { mutableStateOf(false) }
+    val displayPositionMs = scrubPositionMs ?: progressState.currentPositionMs
     Column(
         modifier = modifier
             .padding(systemBarsPadding.copy(top = 0.dp))
@@ -94,12 +96,7 @@ fun ControlsBottomView(
                     vertical = 6.dp,
                 ),
             ) {
-                val timeTextPositionMs by remember(progressState) {
-                    derivedStateOf {
-                        val wholeSeconds = progressState.currentPositionMs / MILLISECONDS_PER_SECOND
-                        wholeSeconds * MILLISECONDS_PER_SECOND
-                    }
-                }
+                val timeTextPositionMs = (displayPositionMs / MILLISECONDS_PER_SECOND) * MILLISECONDS_PER_SECOND
                 Text(
                     text = buildString {
                         val positionText = when (showRemainingTime) {
@@ -132,7 +129,8 @@ fun ControlsBottomView(
             }
         }
         PlayerSeekbar(
-            position = progressState.currentPositionMs.toFloat(),
+            position = displayPositionMs.toFloat(),
+            bufferedPosition = progressState.bufferedPositionMs.toFloat(),
             duration = progressState.durationMs.toFloat(),
             onSeek = { onSeek(it.toLong()) },
             onSeekFinished = { onSeekEnd() },

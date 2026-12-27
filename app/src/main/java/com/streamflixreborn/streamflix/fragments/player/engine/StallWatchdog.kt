@@ -1,6 +1,8 @@
 package com.streamflixreborn.streamflix.fragments.player.engine
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.Player
 import com.streamflixreborn.streamflix.StreamFlixApp
@@ -15,13 +17,24 @@ class StallWatchdog(private val player: Player) : Player.Listener {
     /** Called on the main thread once the current source is judged too slow. */
     var onStalled: (() -> Unit)? = null
 
+    private val handler = Handler(Looper.getMainLooper())
     private var started = false
     private var seeking = false
     private var stallStartedAt = 0L
     private val stalls = ArrayDeque<Pair<Long, Long>>() // end time to duration
     private var triggers = 0
 
+    private val stuckRunnable = Runnable {
+        if (stallStartedAt != 0L && started && !seeking && player.playWhenReady && triggers < MAX_TRIGGERS) {
+            triggers++
+            stallStartedAt = 0L
+            stalls.clear()
+            onStalled?.invoke()
+        }
+    }
+
     fun reset() {
+        handler.removeCallbacks(stuckRunnable)
         started = false
         seeking = false
         stallStartedAt = 0L
@@ -35,6 +48,7 @@ class StallWatchdog(private val player: Player) : Player.Listener {
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
             seeking = true
+            handler.removeCallbacks(stuckRunnable)
         }
     }
 
@@ -45,15 +59,23 @@ class StallWatchdog(private val player: Player) : Player.Listener {
         val now = SystemClock.elapsedRealtime()
         when (state) {
             Player.STATE_READY -> {
+                handler.removeCallbacks(stuckRunnable)
                 if (stallStartedAt != 0L && started && !seeking) record(now)
                 stallStartedAt = 0L
                 started = true
                 seeking = false
             }
             Player.STATE_BUFFERING -> {
-                if (started && !seeking && player.playWhenReady) stallStartedAt = now
+                if (started && !seeking && player.playWhenReady) {
+                    stallStartedAt = now
+                    handler.removeCallbacks(stuckRunnable)
+                    handler.postDelayed(stuckRunnable, SINGLE_STALL_MS)
+                }
             }
-            else -> stallStartedAt = 0L
+            else -> {
+                handler.removeCallbacks(stuckRunnable)
+                stallStartedAt = 0L
+            }
         }
     }
 
@@ -70,9 +92,9 @@ class StallWatchdog(private val player: Player) : Player.Listener {
 
     companion object {
         private const val WINDOW_MS = 90_000L
-        private const val TOTAL_STALL_MS = 10_000L
-        private const val SINGLE_STALL_MS = 12_000L
-        private const val MAX_TRIGGERS = 2
+        private const val TOTAL_STALL_MS = 8_000L
+        private const val SINGLE_STALL_MS = 8_000L
+        private const val MAX_TRIGGERS = 4
     }
 }
 

@@ -32,11 +32,42 @@ class NextUiBinder(
     private val context: Context get() = ui.context
     private val model get() = ui.model
 
-    /** The name of the subtitle file drawn over the video (OpenSubtitles / SubDL / automatic), or null. */
+    /** The name of the subtitle file drawn over the video (OpenSubtitles / Stremio / SubDL / automatic), or null. */
     var sideloadedLabel: () -> String? = { null }
+
+    /** The catalog id of the active sideloaded subtitle, or null. */
+    var sideloadedId: () -> String? = { null }
+
+    /** Catalog id currently downloading, or null. */
+    var downloadingSubtitleId: String? = null
+
+    /** Latest catalog groups from PlayerViewModel. */
+    var catalogGroups: List<SubtitleCatalog.Group> = emptyList()
+
+    /** True while subtitle sources are still loading in the background. */
+    var subtitlesLoading: Boolean = false
 
     /** The viewer chose "Off": the file drawn over the video goes too, and nothing is loaded automatically. */
     var onSubtitlesOff: () -> Unit = {}
+
+    /** Called when the user selects an external catalog entry. */
+    var onSelectCatalogEntry: (SubtitleCatalog.Entry) -> Unit = {}
+
+    /** Called when the user chooses to pick a local subtitle file. */
+    var onPickLocalSubtitle: () -> Unit = { settings.showSubtitles() }
+
+    /** Called when the user applies a live subtitle offset (should refresh sideloaded cues immediately without seeking). */
+    var onApplySubtitleOffset: (Long) -> Unit = {}
+
+    /** Called when the user changes a quick appearance setting (size, margin, preset, background). */
+    var onSubtitleStyleChanged: () -> Unit = {}
+
+    /** Returns the player's current playback position in ms for 2-tap sync. */
+    var currentPositionMs: () -> Long = { ui.player?.currentPosition?.coerceAtLeast(0L) ?: 0L }
+
+    /** Two-tap sync helper reset per title. */
+    val syncHelper = SubtitleSyncHelper()
+    private var syncPendingPrompt: String? = null
 
     /** Set while a skip pill is only the fixed "+85 s" fallback (no segment data for this title). */
     var skipIsFallback: Boolean = false
@@ -204,49 +235,198 @@ class NextUiBinder(
     }
 
     fun showSubtitles() {
-        val list = Settings.Subtitle.list
-        val tracks = list.filterIsInstance<Settings.Subtitle.TextTrackInformation>()
-        val none = Settings.Subtitle.None
-        val fileLabel = sideloadedLabel()
-        val items = buildList {
-            add(
-                PickerItem(
-                    label = context.getString(R.string.player_settings_subtitles_off),
-                    selected = none.isSelected && fileLabel == null,
-                ) {
-                    onSubtitlesOff()
-                    settings.selectSubtitle(none)
-                },
-            )
-            // The subtitle on screen, when it is a loaded file rather than one of the stream's tracks.
-            if (fileLabel != null) add(PickerItem(label = fileLabel, selected = true) {})
-            tracks.forEach { track ->
-                add(
-                    PickerItem(
-                        label = listOfNotNull(track.language, track.label.takeIf { it.isNotBlank() })
-                            .distinct()
-                            .joinToString(" • ")
-                            .ifBlank { track.name },
-                        selected = track.isSelected,
-                    ) { settings.selectSubtitle(track) },
-                )
-            }
+        syncHelper.setOffset(com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs)
+        model.subtitleSheet = buildSubtitleSheet()
+    }
+
+    fun refreshSubtitleSheetIfOpen() {
+        if (model.subtitleSheet != null) {
+            model.subtitleSheet = buildSubtitleSheet()
         }
-        model.picker = Picker(
-            title = context.getString(R.string.player_settings_subtitles_title),
-            items = items,
-            actions = buildList {
-                if (list.contains(Settings.Subtitle.ShowAllLanguages)) {
-                    add(languageFilterAction { showSubtitles() })
+    }
+
+    private fun buildSubtitleSheet(): com.streamflixreborn.streamflix.nextui.SubtitleSheetModel {
+        val embeddedTracks = Settings.Subtitle.list
+            .filterIsInstance<Settings.Subtitle.TextTrackInformation>()
+        val activeFileId = sideloadedId()
+        val activeFileLabel = sideloadedLabel()
+        val isEmbeddedSelected = embeddedTracks.any { it.isSelected } && activeFileLabel == null
+        val isOff = !isEmbeddedSelected && activeFileLabel == null
+
+        // Merge embedded tracks into the catalog groups so built-in tracks always appear first inside their language.
+        val embeddedByIso = embeddedTracks.groupBy { track ->
+            val code = track.languageCode ?: com.streamflixreborn.streamflix.utils.LanguageMatcher.detect(track.language, track.label)
+            code?.lowercase() ?: "und"
+        }
+
+        val allIsos = LinkedHashSet<String>()
+        UserPreferences.spokenLanguages.forEach { raw ->
+            val iso = raw.lowercase()
+            if (embeddedByIso.containsKey(iso) || catalogGroups.any { it.iso1 == iso }) allIsos += iso
+        }
+        embeddedByIso.keys.forEach { allIsos += it }
+        catalogGroups.forEach { allIsos += it.iso1 }
+
+        val catalogByIso = catalogGroups.associateBy { it.iso1 }
+        val languages = allIsos.mapNotNull { iso ->
+            val embeddedForLang = embeddedByIso[iso].orEmpty()
+            val catalogForLang = catalogByIso[iso]
+            val items = buildList {
+                embeddedForLang.forEachIndexed { idx, track ->
+                    val title = listOfNotNull(track.language, track.label.takeIf { it.isNotBlank() })
+                        .distinct()
+                        .joinToString(" • ")
+                        .ifBlank { track.name }
+                    val selected = track.isSelected && activeFileLabel == null
+                    add(
+                        com.streamflixreborn.streamflix.nextui.SubtitleTrackUi(
+                            id = "emb:$iso:$idx:${track.trackIndex}",
+                            title = title,
+                            meta = "Built-in",
+                            badge = "In sync",
+                            selected = selected,
+                            onSelect = {
+                                onSubtitlesOff()
+                                settings.selectSubtitle(track)
+                            },
+                        ),
+                    )
                 }
-                // More subtitles, then every subtitle setting (look, timing, local file) in one page.
-                add(PickerAction(context.getString(R.string.player_settings_open_subtitles_title)) { settings.showOpenSubtitles() })
-                if (UserPreferences.subdlApiKey.isNotEmpty()) {
-                    add(PickerAction(context.getString(R.string.player_settings_subdl_title)) { settings.showSubDL() })
+                catalogForLang?.entries?.forEach { entry ->
+                    val selected = (activeFileId != null && entry.id == activeFileId) ||
+                        (activeFileId == null && activeFileLabel != null && entry.title == activeFileLabel)
+                    add(
+                        com.streamflixreborn.streamflix.nextui.SubtitleTrackUi(
+                            id = entry.id,
+                            title = entry.title,
+                            meta = entry.meta,
+                            badge = entry.badge,
+                            selected = selected,
+                            loading = downloadingSubtitleId == entry.id,
+                            onSelect = { onSelectCatalogEntry(entry) },
+                        ),
+                    )
                 }
-                add(PickerAction(context.getString(R.string.player_subtitle_settings)) { settings.showSubtitles() })
+            }
+            if (items.isEmpty()) return@mapNotNull null
+            val name = catalogForLang?.languageName ?: LanguageFlags.displayName(iso, embeddedForLang.firstOrNull()?.language)
+            val flag = catalogForLang?.flag ?: LanguageFlags.flagFor(iso)
+            com.streamflixreborn.streamflix.nextui.SubtitleLanguageUi(
+                code = iso,
+                name = name,
+                flag = flag,
+                count = items.size,
+                hasSelected = items.any { it.selected },
+                tracks = items,
+            )
+        }
+
+        val presets = UserPreferences.SubtitlePreset.entries
+        val currentStyle = SubtitleStyler.effectiveStyle()
+        val backgroundEnabled = android.graphics.Color.alpha(currentStyle.backgroundColor) > 0
+
+        val syncState = com.streamflixreborn.streamflix.nextui.SubtitleSyncState(
+            offsetMs = com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs,
+            pendingPrompt = syncPendingPrompt,
+            onHeardAudio = {
+                when (val res = syncHelper.onHeardAudio(currentPositionMs())) {
+                    is SubtitleSyncHelper.Result.Waiting -> syncPendingPrompt = res.prompt
+                    is SubtitleSyncHelper.Result.Applied -> {
+                        syncPendingPrompt = null
+                        applyOffset(res.newOffsetMs)
+                    }
+                }
+                refreshSubtitleSheetIfOpen()
+            },
+            onSawCaption = {
+                when (val res = syncHelper.onSawCaption(currentPositionMs())) {
+                    is SubtitleSyncHelper.Result.Waiting -> syncPendingPrompt = res.prompt
+                    is SubtitleSyncHelper.Result.Applied -> {
+                        syncPendingPrompt = null
+                        applyOffset(res.newOffsetMs)
+                    }
+                }
+                refreshSubtitleSheetIfOpen()
+            },
+            onNudgeMs = { delta ->
+                syncPendingPrompt = null
+                applyOffset(syncHelper.nudge(delta))
+                refreshSubtitleSheetIfOpen()
+            },
+            onResetOffset = {
+                syncPendingPrompt = null
+                applyOffset(syncHelper.reset())
+                refreshSubtitleSheetIfOpen()
             },
         )
+
+        val sizeSteps = Settings.Subtitle.Style.TextSize.list.map { it.value }
+        val currentSizeIdx = sizeSteps.indexOfFirst { it == UserPreferences.captionTextSize }.takeIf { it >= 0 } ?: sizeSteps.indexOf(1f).coerceAtLeast(0)
+        val marginSteps = (0..100 step 4).toList()
+        val currentMarginIdx = marginSteps.indexOfFirst { it >= UserPreferences.captionMargin }.takeIf { it >= 0 } ?: 6
+
+        val styleState = com.streamflixreborn.streamflix.nextui.SubtitleStyleState(
+            textSizePercent = (UserPreferences.captionTextSize * 100f).toInt(),
+            marginDp = UserPreferences.captionMargin,
+            presetIndex = presets.indexOf(UserPreferences.subtitlePreset).coerceAtLeast(0),
+            presetNames = listOf("Classic", "Yellow", "Outline", "Large"),
+            backgroundEnabled = backgroundEnabled,
+            onTextSizeStep = { step ->
+                val next = (currentSizeIdx + step).coerceIn(0, sizeSteps.lastIndex)
+                UserPreferences.captionTextSize = sizeSteps[next]
+                onSubtitleStyleChanged()
+                refreshSubtitleSheetIfOpen()
+            },
+            onMarginStep = { step ->
+                val next = (currentMarginIdx + step).coerceIn(0, marginSteps.lastIndex)
+                UserPreferences.captionMargin = marginSteps[next]
+                onSubtitleStyleChanged()
+                refreshSubtitleSheetIfOpen()
+            },
+            onSelectPreset = { index ->
+                UserPreferences.subtitlePreset = presets.getOrElse(index) { UserPreferences.SubtitlePreset.CLASSIC }
+                UserPreferences.captionStyle = Settings.Subtitle.Style.DEFAULT
+                onSubtitleStyleChanged()
+                refreshSubtitleSheetIfOpen()
+            },
+            onToggleBackground = {
+                val base = SubtitleStyler.effectiveStyle()
+                val newBg = if (android.graphics.Color.alpha(base.backgroundColor) > 0) {
+                    android.graphics.Color.TRANSPARENT
+                } else {
+                    android.graphics.Color.argb(140, 0, 0, 0)
+                }
+                UserPreferences.captionStyle = androidx.media3.ui.CaptionStyleCompat(
+                    base.foregroundColor,
+                    newBg,
+                    base.windowColor,
+                    base.edgeType,
+                    base.edgeColor,
+                    base.typeface,
+                )
+                onSubtitleStyleChanged()
+                refreshSubtitleSheetIfOpen()
+            },
+            onOpenAdvancedStyle = { settings.showSubtitles() },
+        )
+
+        return com.streamflixreborn.streamflix.nextui.SubtitleSheetModel(
+            isOff = isOff,
+            isLoading = subtitlesLoading,
+            languages = languages,
+            sync = syncState,
+            style = styleState,
+            onTurnOff = {
+                onSubtitlesOff()
+                settings.selectSubtitle(Settings.Subtitle.None)
+            },
+            onLocalFile = onPickLocalSubtitle,
+        )
+    }
+
+    private fun applyOffset(offsetMs: Long) {
+        com.streamflixreborn.streamflix.utils.SubtitleOffset.offsetMs = offsetMs
+        onApplySubtitleOffset(offsetMs)
     }
 
     private fun languageFilterAction(reopen: () -> Unit) = PickerAction(

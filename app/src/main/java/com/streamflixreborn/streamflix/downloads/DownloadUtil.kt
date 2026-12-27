@@ -38,7 +38,7 @@ object DownloadUtil {
 
     private const val TAG = "DownloadUtil"
     const val NOTIFICATION_CHANNEL_ID = "downloads"
-    private const val MAX_PARALLEL_DOWNLOADS = 2
+    private const val MAX_PARALLEL_DOWNLOADS = 3
 
     @Volatile private var databaseProvider: StandaloneDatabaseProvider? = null
     @Volatile private var downloadIndex: DefaultDownloadIndex? = null
@@ -46,7 +46,7 @@ object DownloadUtil {
     @Volatile private var downloadManager: DownloadManager? = null
     @Volatile private var notificationHelper: DownloadNotificationHelper? = null
 
-    private val downloadExecutor by lazy { Executors.newFixedThreadPool(3) }
+    private val downloadExecutor by lazy { Executors.newFixedThreadPool(8) }
 
     /** Downloads are a phone feature; every entry point checks this. */
     fun isSupported(context: Context): Boolean {
@@ -89,6 +89,7 @@ object DownloadUtil {
                 rootDir(app).mkdirs()
                 DownloadManager(app, downloadIndex(app), HeaderAwareDownloaderFactory(app)).apply {
                     maxParallelDownloads = MAX_PARALLEL_DOWNLOADS
+                    minRetryCount = 6
                     requirements = DownloadPreferences.requirements(app)
                 }.also {
                     downloadManager = it
@@ -103,11 +104,14 @@ object DownloadUtil {
                 .also { notificationHelper = it }
         }
 
-    /** OkHttp client of the player stack plus the `maintainToken` query rewriting. */
+    /** OkHttp client of the player stack plus retry/timeout tuning and optional `maintainToken` query rewriting. */
     fun httpClient(maintainToken: Boolean): OkHttpClient {
-        if (!maintainToken) return NetworkClient.default
-        return NetworkClient.default.newBuilder()
-            .addInterceptor { chain ->
+        val builder = NetworkClient.default.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+        if (maintainToken) {
+            builder.addInterceptor { chain ->
                 var request = chain.request()
                 val latestQuery = TokenManager.latestQuery
                 if (latestQuery != null) {
@@ -117,7 +121,8 @@ object DownloadUtil {
                 }
                 chain.proceed(request)
             }
-            .build()
+        }
+        return builder.build()
     }
 
     /** Network data source with the browser User-Agent and a stream's own headers. */

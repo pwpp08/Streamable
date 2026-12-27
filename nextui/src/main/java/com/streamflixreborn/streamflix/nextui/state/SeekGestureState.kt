@@ -54,6 +54,10 @@ class SeekGestureState(
     var seekAmount: Long? by mutableStateOf(value = null)
         private set
 
+    /** Live preview position shown on the seekbar and timestamp while scrubbing before release. */
+    var scrubPositionMs: Long? by mutableStateOf(value = null)
+        private set
+
     private var seekStartX = 0f
 
     fun onSeek(value: Long) {
@@ -65,19 +69,18 @@ class SeekGestureState(
         if (!isSeeking) {
             isSeeking = true
             seekStartPosition = player.currentPosition
-            player.setIsScrubbingModeEnabled(enabled = true)
         }
 
         val position = value.coerceIn(
             minimumValue = 0L,
             maximumValue = duration,
         )
-        seekAmount = position - seekStartPosition!!
-        player.seekTo(position)
+        scrubPositionMs = position
+        seekAmount = position - (seekStartPosition ?: position)
     }
 
     fun onSeekEnd() {
-        reset()
+        commitAndReset()
     }
 
     fun onDragStart(offset: Offset) {
@@ -89,43 +92,46 @@ class SeekGestureState(
         isSeeking = true
         seekStartX = offset.x
         seekStartPosition = player.currentPosition
-
-        player.setIsScrubbingModeEnabled(enabled = true)
+        scrubPositionMs = player.currentPosition
     }
 
     @OptIn(UnstableApi::class)
     fun onDrag(change: PointerInputChange, dragAmount: Float) {
-        if (seekStartPosition == null) return
+        val startPos = seekStartPosition ?: return
         val duration = player.duration
         if (duration <= 0 || player.currentPosition < 0) {
             reset()
             return
         }
         if (!player.isCurrentMediaItemSeekable) return
-        if (player.currentPosition <= 0L && dragAmount < 0) return
-        if (player.currentPosition >= duration && dragAmount > 0) return
         if (change.isConsumed) return
 
-        val newPosition =
-            seekStartPosition!! + ((change.position.x - seekStartX) * (sensitivity * 100)).toInt()
+        val newPosition = startPos + ((change.position.x - seekStartX) * (sensitivity * 100)).toLong()
         val position = newPosition.coerceIn(
             minimumValue = 0L,
             maximumValue = duration,
         )
-        seekAmount = position - seekStartPosition!!
-        player.seekTo(position)
+        scrubPositionMs = position
+        seekAmount = position - startPos
     }
 
     fun onDragEnd() {
+        commitAndReset()
+    }
+
+    private fun commitAndReset() {
+        val target = scrubPositionMs
+        if (isSeeking && target != null && player.isCurrentMediaItemSeekable) {
+            player.seekTo(target)
+        }
         reset()
     }
 
     private fun reset() {
-        if (isSeeking) player.setIsScrubbingModeEnabled(enabled = false)
         isSeeking = false
         seekStartPosition = null
         seekAmount = null
-
+        scrubPositionMs = null
         seekStartX = 0f
     }
 }

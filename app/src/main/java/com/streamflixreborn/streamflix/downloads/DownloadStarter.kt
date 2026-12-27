@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -203,14 +204,21 @@ object DownloadStarter {
             is Video.Type.Movie -> type.id
             is Video.Type.Episode -> type.id
         }
-        val servers = provider.getServers(typeId, type)
-        // The addons' files first (HdHub, PlavioHD, then PenguPlay), asked with time to answer: they are
-        // plain video files, the quickest to save. The provider's servers come after.
-        val addonServers = runCatching {
-            kotlinx.coroutines.withTimeoutOrNull(ADDON_WAIT_MS) {
-                com.streamflixreborn.streamflix.torrent.StremioAddons.Servers().servers(type)
+        val (servers, addonServers) = kotlinx.coroutines.coroutineScope {
+            val providerJob = this.async {
+                runCatching { provider.getServers(typeId, type) }.getOrDefault(emptyList())
             }
-        }.getOrNull().orEmpty().sortedBy { com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.name) }
+            // The addons' files first (HdHub, PlavioHD, then PenguPlay), asked with time to answer: they are
+            // plain video files, the quickest to save. The provider's servers come after.
+            val addonJob = this.async {
+                runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(ADDON_WAIT_MS) {
+                        com.streamflixreborn.streamflix.torrent.StremioAddons.Servers().servers(type)
+                    }
+                }.getOrNull().orEmpty().sortedBy { com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.name) }
+            }
+            providerJob.await() to addonJob.await()
+        }
         val sticky = StickyServers.get(context, StickyServers.key(provider, type))
         val rest = servers.filter { s -> addonServers.none { it.id == s.id } }
             .sortedBy { if (com.streamflixreborn.streamflix.torrent.StremioAddons.isAddonServer(it)) com.streamflixreborn.streamflix.torrent.StremioAddons.priority(it.name) else 5 }
@@ -255,7 +263,7 @@ object DownloadStarter {
                 continue
             }
 
-            val subtitles = saveSubtitles(context, id, video, entry)
+            val subtitles = saveSubtitles(context, id, video, entry, type)
             val finalRequest = request.withData(meta.copy(subtitles = subtitles).encode())
             DownloadHeaderStore.put(context, id, entry)
             withContext(Dispatchers.Main) {
@@ -378,49 +386,88 @@ object DownloadStarter {
     /** One-byte request so a dead or token-bound progressive link fails here, not mid-download. */
     private fun probeProgressive(url: String, entry: DownloadHeaderStore.Entry) {
         if (!url.startsWith("http", ignoreCase = true)) return
+        val probeClient = DownloadUtil.httpClient(entry.maintainToken).newBuilder()
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", NetworkClient.USER_AGENT)
             .apply { entry.headers.forEach { (k, v) -> header(k, v) } }
             .header("Range", "bytes=0-0")
             .build()
-        DownloadUtil.httpClient(entry.maintainToken).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+        probeClient.newCall(request).execute().use { response ->
+            if (response.code != 206 && response.code != 200) throw IOException("HTTP ${response.code}")
             val type = response.header("Content-Type")?.lowercase().orEmpty()
-            if (type.startsWith("text/html")) throw IOException("Not a video (text/html)")
+            if (type.startsWith("text/html") || type.startsWith("application/json")) {
+                throw IOException("Not a video ($type)")
+            }
+            if (response.code == 200) {
+                val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                if (len in 0 until 65_536L) throw IOException("Response too small to be a video ($len bytes)")
+            }
         }
     }
 
-    /** Sideloaded subtitles in spoken languages, saved to `subs/<id>/` for offline use. */
-    private fun saveSubtitles(context: Context, id: String, video: Video, entry: DownloadHeaderStore.Entry): List<LocalSubtitle> {
-        val wanted = DownloadRules.spokenSubtitles(video.subtitles, UserPreferences.spokenLanguages)
+    /** Sideloaded subtitles in spoken languages, saved to `subs/<id>/` for offline use (falls back to Stremio v3). */
+    private suspend fun saveSubtitles(
+        context: Context,
+        id: String,
+        video: Video,
+        entry: DownloadHeaderStore.Entry,
+        videoType: Video.Type,
+    ): List<LocalSubtitle> {
         val dir = DownloadUtil.subtitlesDir(context, id)
         dir.deleteRecursively()
-        if (wanted.isEmpty()) return emptyList()
-        dir.mkdirs()
-        val client = DownloadUtil.httpClient(entry.maintainToken)
-        return wanted.mapIndexedNotNull { index, subtitle ->
-            if (!subtitle.file.startsWith("http", ignoreCase = true)) return@mapIndexedNotNull null
-            try {
-                val request = Request.Builder()
-                    .url(subtitle.file)
-                    .header("User-Agent", NetworkClient.USER_AGENT)
-                    .apply { entry.headers.forEach { (k, v) -> header(k, v) } }
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    val body = response.body ?: return@mapIndexedNotNull null
-                    if (!response.isSuccessful || body.contentLength() > MAX_SUBTITLE_BYTES) return@mapIndexedNotNull null
-                    val bytes = body.bytes()
-                    val head = String(bytes, 0, minOf(bytes.size, 16), Charsets.UTF_8)
-                    val ext = DownloadRules.subtitleExtension(subtitle.file, response.header("Content-Type"), head)
-                    val file = File(dir, "$index.$ext")
-                    file.writeBytes(bytes)
-                    LocalSubtitle(subtitle.label, file.absolutePath, subtitle.default)
+        val wanted = DownloadRules.spokenSubtitles(video.subtitles, UserPreferences.spokenLanguages)
+        if (wanted.isNotEmpty()) {
+            dir.mkdirs()
+            val client = DownloadUtil.httpClient(entry.maintainToken)
+            val saved = wanted.mapIndexedNotNull { index, subtitle ->
+                if (!subtitle.file.startsWith("http", ignoreCase = true)) return@mapIndexedNotNull null
+                try {
+                    val request = Request.Builder()
+                        .url(subtitle.file)
+                        .header("User-Agent", NetworkClient.USER_AGENT)
+                        .apply { entry.headers.forEach { (k, v) -> header(k, v) } }
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        val body = response.body ?: return@mapIndexedNotNull null
+                        if (!response.isSuccessful || body.contentLength() > MAX_SUBTITLE_BYTES) return@mapIndexedNotNull null
+                        val bytes = body.bytes()
+                        val head = String(bytes, 0, minOf(bytes.size, 16), Charsets.UTF_8)
+                        val ext = DownloadRules.subtitleExtension(subtitle.file, response.header("Content-Type"), head)
+                        val file = File(dir, "$index.$ext")
+                        file.writeBytes(bytes)
+                        LocalSubtitle(subtitle.label, file.absolutePath, subtitle.default)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "subtitle ${subtitle.label} not saved: ${e.message}")
+                    null
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "subtitle ${subtitle.label} not saved: ${e.message}")
-                null
             }
+            if (saved.isNotEmpty()) return saved
+        }
+        return runCatching {
+            val tracks = com.streamflixreborn.streamflix.torrent.StremioSubtitles.fetchTracks(videoType)
+            val pick = com.streamflixreborn.streamflix.fragments.player.engine.AutoSubtitleFetch.pickStremio(
+                tracks,
+                UserPreferences.spokenLanguages,
+            ) ?: return@runCatching emptyList()
+            val uri = com.streamflixreborn.streamflix.torrent.StremioSubtitles.download(
+                pick.url,
+                pick.releaseName ?: "${pick.label}.srt",
+            )
+            val src = uri.path?.let(::File) ?: return@runCatching emptyList()
+            if (!src.exists() || src.length() == 0L || src.length() > MAX_SUBTITLE_BYTES) return@runCatching emptyList()
+            dir.mkdirs()
+            val ext = src.extension.ifBlank { "srt" }
+            val dest = File(dir, "0.$ext")
+            src.copyTo(dest, overwrite = true)
+            src.delete()
+            listOf(LocalSubtitle(pick.releaseName ?: pick.label, dest.absolutePath, true))
+        }.getOrElse {
+            Log.w(TAG, "Stremio fallback subtitle not saved: ${it.message}")
+            emptyList()
         }
     }
 }

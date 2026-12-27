@@ -202,10 +202,13 @@ abstract class PlayerSettingsView @JvmOverloads constructor(
             }
         }
 
+    var onSubtitleOffsetChanged: ((Long) -> Boolean)? = null
+
     protected var onSubtitleOffsetSelected: ((Settings.Subtitle.Offset.Value) -> Unit) =
         fun(offset) {
-            val player = player ?: return
             SubtitleOffset.offsetMs = offset.milliseconds
+            if (onSubtitleOffsetChanged?.invoke(offset.milliseconds) == true) return
+            val player = player ?: return
             // Reset the text renderer so cues discarded under the previous offset are available.
             player.seekTo(player.currentPosition)
         }

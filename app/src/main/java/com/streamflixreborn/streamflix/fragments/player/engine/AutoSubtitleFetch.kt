@@ -14,6 +14,7 @@ import com.streamflixreborn.streamflix.utils.UserPreferences
 class AutoSubtitleFetch {
 
     private var results: List<OpenSubtitles.Subtitle>? = null
+    private var stremioResults: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>? = null
     private var ranked = false
     private var tracksKnown = false
     private var hasShownText = false
@@ -24,6 +25,10 @@ class AutoSubtitleFetch {
     fun onResults(subtitles: List<OpenSubtitles.Subtitle>, ranked: Boolean = true) {
         results = subtitles
         this.ranked = ranked
+    }
+
+    fun onStremioResults(tracks: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>) {
+        stremioResults = tracks
     }
 
     /**
@@ -72,6 +77,20 @@ class AutoSubtitleFetch {
         return pick
     }
 
+    /** Fallback Stremio track when OpenSubtitles REST returned nothing in the user's spoken language. */
+    fun nextStremioFallback(sideloadedShowing: Boolean): com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track? {
+        if (fired || !tracksKnown || hasShownText || sideloadedShowing) return null
+        if (UserPreferences.subtitleMode != UserPreferences.SubtitleMode.ALWAYS) return null
+        val tracks = stremioResults ?: return null
+        // Only fall back when OpenSubtitles REST has either finished empty or returned no match.
+        val osList = results
+        if (osList == null) return null
+        if (pick(osList, UserPreferences.spokenLanguages, keepOrder = true) != null) return null
+        val pick = pickStremio(tracks, UserPreferences.spokenLanguages) ?: return null
+        fired = true
+        return pick
+    }
+
     companion object {
         /**
          * The first spoken language that has a result wins; inside it, normal subtitles (not
@@ -101,6 +120,18 @@ class AutoSubtitleFetch {
                         .thenByDescending { it.subDownloadsCnt?.toLongOrNull() ?: 0L }
                         .thenByDescending { it.score ?: 0.0 },
                 ).first()
+            }
+            return null
+        }
+
+        fun pickStremio(
+            tracks: List<com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track>,
+            spokenIso1: List<String>,
+        ): com.streamflixreborn.streamflix.torrent.StremioSubtitles.Track? {
+            for (iso1 in spokenIso1) {
+                val matches = tracks.filter { (it.iso1 ?: LanguageMatcher.normalize(it.lang)).equals(iso1, ignoreCase = true) }
+                if (matches.isEmpty()) continue
+                return matches.firstOrNull { it.hashMatched } ?: matches.first()
             }
             return null
         }

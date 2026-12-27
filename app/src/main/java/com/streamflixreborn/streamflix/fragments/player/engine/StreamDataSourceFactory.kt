@@ -29,6 +29,8 @@ class StreamDataSourceFactory(
     private var tokenLogged = false
 
     val okHttpClient: OkHttpClient = NetworkClient.default.newBuilder()
+        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .addInterceptor { chain ->
             var request = chain.request()
             if (currentVideo()?.maintainToken == true) {
