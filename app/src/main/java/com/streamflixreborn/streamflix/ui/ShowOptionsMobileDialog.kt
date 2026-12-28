@@ -229,6 +229,23 @@ class ShowOptionsMobileDialog(
             visibility = if (episode.season?.id != null) View.VISIBLE else View.GONE
         }
 
+        binding.btnOptionDownload.apply {
+            val target = if (com.streamflixreborn.streamflix.downloads.DownloadUtil.isSupported(context)) {
+                com.streamflixreborn.streamflix.downloads.SeasonDownloads.targetFor(context, episode)
+            } else null
+            visibility = if (target != null) View.VISIBLE else View.GONE
+            setOnClickListener {
+                target?.let { t ->
+                    com.streamflixreborn.streamflix.downloads.DownloadActions.requestNotificationPermission(
+                        com.streamflixreborn.streamflix.downloads.DownloadActions.activityOf(context)
+                    )
+                    SyncProviders.switchTo(episode.tvShow?.providerName)
+                    com.streamflixreborn.streamflix.downloads.DownloadStarter.start(context, t)
+                }
+                hide()
+            }
+        }
+
         binding.btnOptionProgramClear.apply {
             setOnClickListener {
                 WatchStateActions.launch(context) {

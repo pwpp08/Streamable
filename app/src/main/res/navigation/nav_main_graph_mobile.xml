@@ -53,6 +53,18 @@
         <action
             android:id="@+id/action_home_to_tv_show"
             app:destination="@id/tv_show" />
+        <action
+            android:id="@+id/action_home_to_category"
+            app:destination="@id/category" />
+    </fragment>
+    <fragment
+        android:id="@+id/category"
+        android:name="com.streamflixreborn.streamflix.fragments.home.CategoryMobileFragment"
+        android:label="fragment_category_mobile"
+        tools:layout="@layout/fragment_genre_mobile">
+        <argument
+            android:name="name"
+            app:argType="string" />
     </fragment>
     <fragment
         android:id="@+id/favorites"

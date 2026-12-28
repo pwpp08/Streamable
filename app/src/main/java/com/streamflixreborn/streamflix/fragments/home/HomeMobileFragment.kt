@@ -146,6 +146,12 @@ class HomeMobileFragment : Fragment() {
             adapter = appAdapter.apply {
                 stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
                 childRecycledViewPool = rowViewPool
+                onCategoryClickListener = { category ->
+                    CategoryPageCache.put(category)
+                    findNavController().navigate(
+                        HomeMobileFragmentDirections.actionHomeToCategory(category.name)
+                    )
+                }
             }
             addItemDecoration(
                 SpacingItemDecoration(resources.getDimensionPixelSize(R.dimen.browse_row_gap))

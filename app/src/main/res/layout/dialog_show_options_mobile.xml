@@ -84,6 +84,12 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/btn_option_download"
+            style="@style/Widget.StreamFlix.Options.Row"
+            android:text="@string/download_episode_action"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btn_option_show_favorite"
             style="@style/Widget.StreamFlix.Options.Row"
             android:text="@string/option_show_favorite" />

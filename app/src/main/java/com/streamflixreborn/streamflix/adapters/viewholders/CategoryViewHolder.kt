@@ -73,11 +73,12 @@ class CategoryViewHolder(
         onTvShowClick: ((TvShow) -> Unit)? = null,
         onMovieLongClick: ((Movie) -> Unit)? = null,
         onTvShowLongClick: ((TvShow) -> Unit)? = null,
+        onCategoryClick: ((Category) -> Unit)? = null,
     ) {
         this.category = category
 
         when (_binding) {
-            is ItemCategoryMobileBinding -> displayMobileItem(_binding, onMovieClick, onTvShowClick, onMovieLongClick, onTvShowLongClick)
+            is ItemCategoryMobileBinding -> displayMobileItem(_binding, onMovieClick, onTvShowClick, onMovieLongClick, onTvShowLongClick, onCategoryClick)
             is ItemCategoryTvBinding -> displayTvItem(_binding, onMovieClick, onTvShowClick, onMovieLongClick, onTvShowLongClick)
             is ContentCategorySwiperMobileBinding -> displayMobileSwiper(_binding, onMovieClick, onTvShowClick, onMovieLongClick, onTvShowLongClick)
             is ContentCategorySwiperTvBinding -> displayTvSwiper(_binding)
@@ -90,8 +91,12 @@ class CategoryViewHolder(
         onTvShowClick: ((TvShow) -> Unit)?,
         onMovieLongClick: ((Movie) -> Unit)?,
         onTvShowLongClick: ((TvShow) -> Unit)?,
+        onCategoryClick: ((Category) -> Unit)?,
     ) {
         binding.tvCategoryTitle.text = category.name
+        binding.llCategoryHeader.setOnClickListener {
+            onCategoryClick?.invoke(category)
+        }
 
         binding.rvCategory.apply {
             (layoutManager as? LinearLayoutManager)?.initialPrefetchItemCount = 4

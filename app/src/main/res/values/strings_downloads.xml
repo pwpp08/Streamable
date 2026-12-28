@@ -6,7 +6,11 @@
     <string name="downloads_all_seasons">All seasons</string>
     <string name="downloads_season_n">Season %1$d</string>
     <string name="downloads_season_started">Downloading %1$d episodes</string>
-    <string name="downloads_season_nothing_new">Everything here is already downloaded or queued</string>
+    <string name="downloads_season_nothing_new">All unwatched episodes here are already downloaded or queued</string>
+    <string name="downloads_choose_episode">Choose an episode…</string>
+    <string name="downloads_pick_season">Choose a season</string>
+    <string name="downloads_episode_watched">Watched</string>
+    <string name="download_episode_action">Download episode</string>
     <string name="downloads_channel_name">Downloads</string>
     <string name="downloads_empty">No downloads yet. Use the download button on a movie or an episode to watch it offline.</string>
     <string name="downloads_storage">Used %1$s · Free %2$s</string>

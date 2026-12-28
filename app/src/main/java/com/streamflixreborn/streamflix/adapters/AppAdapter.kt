@@ -98,6 +98,7 @@ class AppAdapter(
     var onEpisodeClickListener: ((Episode) -> Unit)? = null
     var onSeasonClickListener: ((Season) -> Unit)? = null
     var onProviderClickListener: ((Provider) -> Unit)? = null
+    var onCategoryClickListener: ((Category) -> Unit)? = null
     var showRank: Boolean = false
     // ---------------------------------
     interface Item {
@@ -580,6 +581,7 @@ class AppAdapter(
                 onTvShowClickListener,
                 onMovieLongClickListener,
                 onTvShowLongClickListener,
+                onCategoryClickListener,
             )
             is EpisodeViewHolder -> holder.bind(
                 items[adjustedPosition] as Episode

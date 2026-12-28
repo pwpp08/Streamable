@@ -61,12 +61,25 @@ object SeasonDownloads {
             episode.title ?: context.getString(R.string.episode_number, episode.number),
         )
 
-    /** Queues every episode that is not downloaded or running yet; returns how many were queued. */
-    fun downloadEpisodes(context: Context, episodes: List<Episode>): Int {
+    /** Queues every episode that is not downloaded or running yet (skipping watched episodes by default); returns how many were queued. */
+    fun downloadEpisodes(context: Context, episodes: List<Episode>, skipWatched: Boolean = true): Int {
         val app = context.applicationContext
         if (!DownloadUtil.isSupported(app)) return 0
         DownloadTracker.ensureStarted(app)
+        val watchedIds = if (skipWatched && episodes.isNotEmpty()) {
+            runCatching {
+                com.streamflixreborn.streamflix.database.AppDatabase.getInstance(app)
+                    .episodeDao()
+                    .getByIds(episodes.map { it.id })
+                    .filter { it.isWatched }
+                    .map { it.id }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
         val targets = episodes
+            .filterNot { skipWatched && (it.isWatched || it.id in watchedIds) }
             .sortedWith(compareBy({ it.season?.number ?: 0 }, { it.number }))
             .mapNotNull { targetFor(app, it) }
             .filter { target ->
@@ -81,16 +94,45 @@ object SeasonDownloads {
         return targets.size
     }
 
-    /** Loads the episodes of [seasons] from the show's provider and queues them. */
-    suspend fun downloadSeasons(context: Context, tvShow: TvShow, seasons: List<Season>): Int {
+    /** Loads the episodes of [seasons] from the show's provider and queues unwatched ones. */
+    suspend fun downloadSeasons(
+        context: Context,
+        tvShow: TvShow,
+        seasons: List<Season>,
+        skipWatched: Boolean = true,
+    ): Int {
         SyncProviders.switchTo(tvShow.providerName)
         val provider = UserPreferences.currentProvider ?: return 0
-        val episodes = seasons.flatMap { season ->
+        val episodes = loadEpisodes(provider, tvShow, seasons)
+        return downloadEpisodes(context, episodes, skipWatched = skipWatched)
+    }
+
+    /** Loads episodes for [seasons] and attaches [tvShow], [season], and DB watched state. */
+    suspend fun loadEpisodes(
+        provider: com.streamflixreborn.streamflix.providers.Provider,
+        tvShow: TvShow,
+        seasons: List<Season>,
+        context: Context? = null,
+    ): List<Episode> {
+        val loaded = seasons.flatMap { season ->
             runCatching { provider.getEpisodesBySeason(season.id) }.getOrDefault(emptyList()).onEach {
                 it.tvShow = tvShow
                 it.season = season
             }
         }
-        return downloadEpisodes(context, episodes)
+        if (context != null && loaded.isNotEmpty()) {
+            val byId = runCatching {
+                com.streamflixreborn.streamflix.database.AppDatabase.getInstance(context)
+                    .episodeDao()
+                    .getByIds(loaded.map { it.id })
+                    .associateBy { it.id }
+            }.getOrDefault(emptyMap())
+            loaded.forEach { ep ->
+                byId[ep.id]?.let { stored ->
+                    if (stored.isWatched) ep.isWatched = true
+                }
+            }
+        }
+        return loaded
     }
 }

@@ -53,12 +53,12 @@ import kotlin.coroutines.resumeWithException
 object DownloadStarter {
 
     private const val TAG = "DownloadStarter"
-    private const val RESOLVE_TIMEOUT_MS = 15_000L
+    private const val RESOLVE_TIMEOUT_MS = 20_000L
     private const val ADDON_WAIT_MS = 25_000L
     private const val PREPARE_TIMEOUT_MS = 30_000L
     private const val MAX_SUBTITLE_BYTES = 5L * 1024 * 1024
     private const val STOP_REASON_PAUSED = 1
-    private const val MAX_CONCURRENT_RESOLVES = 2
+    private const val MAX_CONCURRENT_RESOLVES = 1
     private const val START_GAP_MS = 1_500L
 
     data class Target(
@@ -229,6 +229,7 @@ object DownloadStarter {
         Log.d(TAG, "download $id: ${ranked.size} candidate servers: ${ranked.joinToString { it.name }}")
 
         val tried = baseMeta.triedServers.toMutableList()
+        val errors = mutableListOf<String>()
         var attempts = 0
         var resolutions = 0
         var lastError: Exception? = null
@@ -236,15 +237,23 @@ object DownloadStarter {
             if (attempts >= DownloadRules.MAX_STREAM_ATTEMPTS || resolutions >= DownloadRules.MAX_RESOLUTIONS) break
             resolutions++
             val video = try {
-                withTimeout(RESOLVE_TIMEOUT_MS) { provider.getVideo(server) }
-                    .takeIf { it.source.isNotEmpty() } ?: throw IOException("${server.name}: no source")
+                val resolved = when {
+                    com.streamflixreborn.streamflix.torrent.StremioAddons.isAddonServer(server) ->
+                        com.streamflixreborn.streamflix.torrent.StremioAddons.videoFor(server)
+                    com.streamflixreborn.streamflix.torrent.TorrentServers.isTorrentServer(server) ->
+                        com.streamflixreborn.streamflix.torrent.TorrentServers.videoFor(server)
+                    else -> withTimeout(RESOLVE_TIMEOUT_MS) { provider.getVideo(server) }
+                }
+                resolved.takeIf { it.source.isNotEmpty() } ?: throw IOException("${server.name}: no source")
             } catch (e: TimeoutCancellationException) {
                 lastError = IOException("${server.name}: timeout")
+                errors += "${server.name}: timeout"
                 continue
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
+                errors += "${server.name}: ${e.message ?: e.javaClass.simpleName}"
                 continue
             }
 
@@ -260,6 +269,7 @@ object DownloadStarter {
                 // Typically a link bound to another IP or an expired token: next server.
                 Log.w(TAG, "download $id: ${server.name} stream failed: ${e.message}")
                 lastError = e
+                errors += "${server.name}: ${e.message ?: e.javaClass.simpleName}"
                 continue
             }
 
@@ -273,10 +283,14 @@ object DownloadStarter {
             }
             return
         }
+        val failureMessage = when {
+            errors.isNotEmpty() -> errors.takeLast(2).joinToString(" · ")
+            else -> lastError?.message ?: context.getString(R.string.download_error_no_servers)
+        }
         DownloadTracker.setResolveFailed(
             id,
             baseMeta.copy(triedServers = tried.distinct()),
-            lastError?.message ?: context.getString(R.string.download_error_no_servers),
+            failureMessage,
         )
     }
 
@@ -323,11 +337,17 @@ object DownloadStarter {
                 withTimeout(PREPARE_TIMEOUT_MS) { prepareAdaptive(context, id, uri, mimeType, entry, meta) }
             C.CONTENT_TYPE_RTSP -> throw IOException(context.getString(R.string.download_error_unsupported))
             else -> {
-                probeProgressive(video.source, entry)
-                DownloadRequest.Builder(id, uri)
-                    .setMimeType(mimeType)
-                    .setData(meta.encode())
-                    .build()
+                val detectedType = probeProgressive(video.source, entry)
+                if (detectedType.contains("mpegurl", ignoreCase = true)) {
+                    withTimeout(PREPARE_TIMEOUT_MS) {
+                        prepareAdaptive(context, id, uri, MimeTypes.APPLICATION_M3U8, entry, meta)
+                    }
+                } else {
+                    DownloadRequest.Builder(id, uri)
+                        .setMimeType(mimeType)
+                        .setData(meta.encode())
+                        .build()
+                }
             }
         }
     }
@@ -383,28 +403,41 @@ object DownloadStarter {
         }
     }
 
-    /** One-byte request so a dead or token-bound progressive link fails here, not mid-download. */
-    private fun probeProgressive(url: String, entry: DownloadHeaderStore.Entry) {
-        if (!url.startsWith("http", ignoreCase = true)) return
+    /**
+     * One-byte request so a dead or token-bound progressive link fails here, not mid-download.
+     * Falls back to HEAD when a CDN rejects Range requests (405/416/501) and returns the Content-Type.
+     */
+    private fun probeProgressive(url: String, entry: DownloadHeaderStore.Entry): String {
+        if (!url.startsWith("http", ignoreCase = true)) return ""
         val probeClient = DownloadUtil.httpClient(entry.maintainToken).newBuilder()
-            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .build()
-        val request = Request.Builder()
+        fun baseRequest() = Request.Builder()
             .url(url)
             .header("User-Agent", NetworkClient.USER_AGENT)
             .apply { entry.headers.forEach { (k, v) -> header(k, v) } }
-            .header("Range", "bytes=0-0")
-            .build()
-        probeClient.newCall(request).execute().use { response ->
+
+        probeClient.newCall(baseRequest().header("Range", "bytes=0-0").build()).execute().use { response ->
+            if (response.code == 405 || response.code == 416 || response.code == 501) {
+                probeClient.newCall(baseRequest().head().build()).execute().use { head ->
+                    if (!head.isSuccessful) throw IOException("HTTP ${head.code}")
+                    val type = head.header("Content-Type")?.lowercase().orEmpty()
+                    if (type.startsWith("text/html") || type.startsWith("application/json")) {
+                        throw IOException("Not a video ($type)")
+                    }
+                    return type
+                }
+            }
             if (response.code != 206 && response.code != 200) throw IOException("HTTP ${response.code}")
             val type = response.header("Content-Type")?.lowercase().orEmpty()
             if (type.startsWith("text/html") || type.startsWith("application/json")) {
                 throw IOException("Not a video ($type)")
             }
-            if (response.code == 200) {
+            if (response.code == 200 && !type.contains("mpegurl")) {
                 val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
                 if (len in 0 until 65_536L) throw IOException("Response too small to be a video ($len bytes)")
             }
+            return type
         }
     }
 

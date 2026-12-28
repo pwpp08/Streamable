@@ -842,31 +842,99 @@ class TvShowViewHolder(
         bindTvShowDownload(binding.btnTvShowDownload)
     }
 
-    /** Download tile: pick a season (or all) and queue its episodes at 1080p. */
+    /** Download tile: pick a season (unwatched only), all seasons, or a single episode. */
     private fun bindTvShowDownload(button: View) {
         val seasons = tvShow.seasons.sortedBy { it.number }
         button.isVisible = DownloadUtil.isSupported(context) && seasons.isNotEmpty()
         button.setOnClickListener {
             val popup = android.widget.PopupMenu(context, button)
+            val idAll = seasons.size
+            val idPickEpisode = seasons.size + 1
+            popup.menu.add(0, idPickEpisode, 0, context.getString(R.string.downloads_choose_episode))
             seasons.forEachIndexed { index, season ->
-                popup.menu.add(0, index, index, season.title?.takeIf { it.isNotBlank() }
+                popup.menu.add(0, index, index + 1, season.title?.takeIf { it.isNotBlank() }
                     ?: context.getString(R.string.downloads_season_n, season.number))
             }
-            if (seasons.size > 1) popup.menu.add(0, seasons.size, seasons.size, context.getString(R.string.downloads_all_seasons))
+            if (seasons.size > 1) popup.menu.add(0, idAll, seasons.size + 1, context.getString(R.string.downloads_all_seasons))
             popup.setOnMenuItemClickListener { item ->
-                val chosen = if (item.itemId == seasons.size) seasons else listOf(seasons[item.itemId])
-                MainScope().launch {
-                    val queued = withContext(Dispatchers.IO) { SeasonDownloads.downloadSeasons(context, tvShow, chosen) }
-                    android.widget.Toast.makeText(
-                        context,
-                        if (queued > 0) context.getString(R.string.downloads_season_started, queued)
-                        else context.getString(R.string.downloads_season_nothing_new),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
+                when (item.itemId) {
+                    idPickEpisode -> {
+                        if (seasons.size == 1) {
+                            showEpisodeDownloadPicker(seasons.first())
+                        } else {
+                            val labels = seasons.map { s ->
+                                s.title?.takeIf { it.isNotBlank() }
+                                    ?: context.getString(R.string.downloads_season_n, s.number)
+                            }.toTypedArray()
+                            com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                                .setTitle(R.string.downloads_pick_season)
+                                .setItems(labels) { _, which -> showEpisodeDownloadPicker(seasons[which]) }
+                                .setNegativeButton(R.string.download_cancel, null)
+                                .show()
+                        }
+                    }
+                    else -> {
+                        val chosen = if (item.itemId == idAll) seasons else listOf(seasons[item.itemId])
+                        MainScope().launch {
+                            val queued = withContext(Dispatchers.IO) {
+                                SeasonDownloads.downloadSeasons(context, tvShow, chosen, skipWatched = true)
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                if (queued > 0) context.getString(R.string.downloads_season_started, queued)
+                                else context.getString(R.string.downloads_season_nothing_new),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
                 }
                 true
             }
             popup.show()
+        }
+    }
+
+    private fun showEpisodeDownloadPicker(season: com.streamflixreborn.streamflix.models.Season) {
+        MainScope().launch {
+            val episodes = withContext(Dispatchers.IO) {
+                com.streamflixreborn.streamflix.sync.SyncProviders.switchTo(tvShow.providerName)
+                val provider = UserPreferences.currentProvider ?: return@withContext emptyList()
+                SeasonDownloads.loadEpisodes(provider, tvShow, listOf(season), context)
+                    .sortedBy { it.number }
+            }
+            if (episodes.isEmpty()) {
+                android.widget.Toast.makeText(context, R.string.download_error_no_servers, android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val labels = episodes.map { ep ->
+                val title = ep.title?.takeIf { it.isNotBlank() } ?: context.getString(R.string.episode_number, ep.number)
+                val tags = buildList {
+                    if (ep.isWatched) add(context.getString(R.string.downloads_episode_watched))
+                    val target = SeasonDownloads.targetFor(context, ep)
+                    if (target != null && com.streamflixreborn.streamflix.downloads.DownloadTracker.item(target.id)?.status ==
+                        com.streamflixreborn.streamflix.downloads.DownloadTracker.Status.COMPLETED
+                    ) {
+                        add(context.getString(R.string.download_state_completed))
+                    }
+                }
+                val suffix = if (tags.isEmpty()) "" else " (${tags.joinToString(", ")})"
+                "E${ep.number} · $title$suffix"
+            }.toTypedArray()
+            val seasonTitle = season.title?.takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.downloads_season_n, season.number)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                .setTitle(seasonTitle)
+                .setItems(labels) { _, which ->
+                    val ep = episodes[which]
+                    val target = SeasonDownloads.targetFor(context, ep) ?: return@setItems
+                    com.streamflixreborn.streamflix.downloads.DownloadActions.requestNotificationPermission(
+                        com.streamflixreborn.streamflix.downloads.DownloadActions.activityOf(context)
+                    )
+                    com.streamflixreborn.streamflix.sync.SyncProviders.switchTo(tvShow.providerName)
+                    com.streamflixreborn.streamflix.downloads.DownloadStarter.start(context, target)
+                }
+                .setNegativeButton(R.string.download_cancel, null)
+                .show()
         }
     }
 
